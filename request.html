@@ -63,16 +63,34 @@
 
             <!-- ITEM PICKER -->
             <div class="p-4 rounded-xl bg-slate-50 border border-slate-200 space-y-3">
-              <div class="text-xs font-bold text-slate-700">Select Items & Quantities</div>
+              <div class="text-xs font-bold text-slate-700">1. Select Items from Inventory</div>
               <div class="flex flex-wrap gap-2">
                 <select id="itemPickerSelect" class="flex-1 min-w-[200px] px-3 py-2 rounded-xl border border-slate-200 text-xs bg-white"></select>
-                <input type="number" id="itemPickerQty" min="1" value="1" class="w-20 px-3 py-2 rounded-xl border border-slate-200 text-xs text-center" />
+                <input type="number" id="itemPickerQty" min="1" value="1" class="w-20 px-3 py-2 rounded-xl border border-slate-200 text-xs text-center bg-white" />
                 <button type="button" onclick="addItemToCart()" class="px-4 py-2 rounded-xl bg-indigo-600 text-white text-xs font-semibold hover:bg-indigo-700">
                   + Add Item
                 </button>
               </div>
 
-              <div id="cartItemsList" class="space-y-2"></div>
+              <!-- CUSTOM / UNLISTED ITEM INPUT -->
+              <div class="pt-3 border-t border-slate-200/80 space-y-2">
+                <div class="flex items-center justify-between">
+                  <span class="text-xs font-bold text-amber-800 flex items-center gap-1.5">
+                    <i data-lucide="package-plus" class="w-3.5 h-3.5 text-amber-600"></i> 2. Request Other / Unlisted Item (รายการนอกบัญชี)
+                  </span>
+                  <span class="text-[11px] text-slate-400">หากไม่มีในรายการด้านบน ให้พิมพ์ระบุเองที่นี่</span>
+                </div>
+                <div class="flex flex-wrap gap-2">
+                  <input type="text" id="customItemName" placeholder="พิมพ์ชื่ออุปกรณ์ / วัสดุที่ต้องการเบิก..." class="flex-1 min-w-[180px] px-3 py-2 rounded-xl border border-amber-200 text-xs bg-white focus:ring-2 focus:ring-amber-400 focus:outline-none" />
+                  <input type="number" id="customItemQty" min="1" value="1" class="w-20 px-3 py-2 rounded-xl border border-amber-200 text-xs text-center bg-white" />
+                  <input type="text" id="customItemUnit" value="pcs" placeholder="หน่วย (เช่น pcs, กล่อง)" class="w-24 px-3 py-2 rounded-xl border border-amber-200 text-xs text-center bg-white" />
+                  <button type="button" onclick="addCustomItemToCart()" class="px-4 py-2 rounded-xl bg-amber-600 text-white text-xs font-semibold hover:bg-amber-700">
+                    + Add Unlisted
+                  </button>
+                </div>
+              </div>
+
+              <div id="cartItemsList" class="space-y-2 pt-2"></div>
             </div>
 
             <div class="flex justify-end pt-2">
@@ -152,7 +170,7 @@
       const end = document.getElementById('reqEnd').value;
       const maxAvail = getAvailableForTimeSlot(eq.id, date, start, end);
 
-      const existing = cart.find(c => c.eqDocId === eqDocId);
+      const existing = cart.find(c => !c.isUnlisted && c.eqDocId === eqDocId);
       const totalRequested = (existing ? existing.requestedQty : 0) + qty;
 
       if (totalRequested > maxAvail) {
@@ -168,9 +186,42 @@
           name: eq.name,
           unit: eq.unit || 'pcs',
           isConsumable: isConsumableOrChemical(eq),
+          isUnlisted: false,
           requestedQty: qty
         });
       }
+      renderCart();
+    }
+
+    function addCustomItemToCart() {
+      const name = document.getElementById('customItemName').value.trim();
+      const qty = Number(document.getElementById('customItemQty').value || 0);
+      const unit = document.getElementById('customItemUnit').value.trim() || 'pcs';
+
+      if (!name) {
+        return Swal.fire('Missing Item Name', 'กรุณาพิมพ์ชื่ออุปกรณ์หรือวัสดุที่ต้องการเบิก', 'warning');
+      }
+      if (qty <= 0) {
+        return Swal.fire('Invalid Quantity', 'กรุณาระบุจำนวนตั้งแต่ 1 ขึ้นไป', 'warning');
+      }
+
+      const existing = cart.find(c => c.isUnlisted && c.name.toLowerCase() === name.toLowerCase() && c.unit.toLowerCase() === unit.toLowerCase());
+      if (existing) {
+        existing.requestedQty += qty;
+      } else {
+        cart.push({
+          eqDocId: '',
+          equipmentId: 'UNLISTED',
+          name: name,
+          unit: unit,
+          isConsumable: true,
+          isUnlisted: true,
+          requestedQty: qty
+        });
+      }
+
+      document.getElementById('customItemName').value = '';
+      document.getElementById('customItemQty').value = 1;
       renderCart();
     }
 
@@ -182,14 +233,15 @@
     function renderCart() {
       const container = document.getElementById('cartItemsList');
       if (cart.length === 0) {
-        container.innerHTML = '<div class="text-xs text-slate-400 italic py-2">No items added yet. Select an item above and click "+ Add Item".</div>';
+        container.innerHTML = '<div class="text-xs text-slate-400 italic py-2">No items added yet. Select an item above or type an unlisted item to add.</div>';
         return;
       }
       container.innerHTML = cart.map((item, idx) => `
-        <div class="flex items-center justify-between p-2.5 rounded-xl bg-white border border-slate-200 text-xs">
-          <div>
+        <div class="flex items-center justify-between p-2.5 rounded-xl bg-white border ${item.isUnlisted ? 'border-amber-300 bg-amber-50/40' : 'border-slate-200'} text-xs">
+          <div class="flex flex-wrap items-center gap-1.5">
+            ${item.isUnlisted ? '<span class="px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 font-bold text-[10px]">Unlisted</span>' : ''}
             <span class="font-bold text-slate-800">${item.name}</span>
-            <span class="ml-2 px-2 py-0.5 rounded bg-indigo-50 text-indigo-700 font-semibold">${item.requestedQty} ${item.unit}</span>
+            <span class="px-2 py-0.5 rounded bg-indigo-50 text-indigo-700 font-semibold">${item.requestedQty} ${item.unit}</span>
           </div>
           <button type="button" onclick="removeCartItem(${idx})" class="text-rose-500 hover:text-rose-700 font-medium text-[11px]">Remove</button>
         </div>
@@ -218,6 +270,7 @@
         endTime: end,
         purpose: document.getElementById('reqPurpose').value.trim(),
         items: cart,
+        hasUnlistedItems: cart.some(i => i.isUnlisted),
         requesterUid: window.IPS.user.uid,
         requesterName: window.IPS.user.name,
         requesterEmail: window.IPS.user.email || '',
@@ -229,7 +282,7 @@
       cart = [];
       renderCart();
       document.getElementById('reqPurpose').value = '';
-      Swal.fire('Request Submitted', `Your request ${reqCode} is now pending Lab Staff approval.`, 'success');
+      Swal.fire('Request Submitted', `Your request ${reqCode} is now pending Lab Staff / Admin approval.`, 'success');
     });
 
     function renderMyRequests() {
@@ -258,11 +311,12 @@
           <div class="font-bold text-slate-800">${r.subject || r.purpose}</div>
           <div class="text-[11px] text-slate-500">${r.lab} • ${r.useDate} (${r.startTime} - ${r.endTime})</div>
           <div class="text-[11px] text-slate-600 pt-1 border-t border-slate-100">
-            ${(r.items || []).map(i => `• ${i.name} (${i.requestedQty} ${i.unit})`).join('<br>')}
+            ${(r.items || []).map(i => `• ${i.isUnlisted ? '<span class="text-amber-700 font-semibold">[Unlisted]</span> ' : ''}${i.name} (${i.requestedQty} ${i.unit})`).join('<br>')}
           </div>
         </div>
       `).join('');
     }
+    lucide.createIcons();
   </script>
 </body>
 </html>
