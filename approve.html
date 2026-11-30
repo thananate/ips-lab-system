@@ -247,6 +247,7 @@
 
     initIPSPage({
       activePage: 'approve',
+      menuId: 'approve',
       title: 'Asset Admin Section',
       subtitle: 'Approve requisitions, inspect returns, and track damage forms & compensation receipts',
       allowedRoles: ['Lab Staff', 'Admin', 'Super Admin'],
@@ -259,10 +260,11 @@
       return Array.isArray(r && r.items) ? r.items : [];
     }
 
-    // Strict room-level access guard (keeps Secret ICT Vault requests hidden from unauthorized staff)
+    // Strict room-level access guard (keeps Secret Room requests hidden from unauthorized staff)
     function isRequestAllowedForUser(r, allowedLabs) {
       if (!r) return false;
-      const role = String((window.IPS.user || {}).role || '');
+      const user = window.IPS.user || {};
+      const role = String(user.role || '');
       if (role === 'Super Admin') return true;
       if (r.lab && allowedLabs.includes(r.lab)) return true;
       if (Array.isArray(r.labsInvolved) && r.labsInvolved.some(l => allowedLabs.includes(l))) return true;
