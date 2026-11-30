@@ -30,12 +30,12 @@
           <div class="text-[11px] text-slate-500 mt-0.5">Access Dashboard, Equipment Request, and public Inventory Rooms. (<b>Staff</b> also accesses Repair & MA).</div>
         </div>
         <div class="p-3 rounded-xl bg-indigo-50/70 border border-indigo-200">
-          <div class="font-bold text-indigo-900">Lab Staff</div>
-          <div class="text-[11px] text-indigo-700 mt-0.5">Ordered workflow: 1. Stock → 2. Purchase → 3. Asset Admin Section → 4. Repair & MA → 5. Home.</div>
+          <div class="font-bold text-indigo-900">Lab Staff & Custom Titles (e.g. School Nurse)</div>
+          <div class="text-[11px] text-indigo-700 mt-0.5">Manage room stock, create categories, approve requests, and log repairs. Use <b>Job Title</b> to display exact school positions.</div>
         </div>
         <div class="p-3 rounded-xl bg-purple-50/70 border border-purple-200">
           <div class="font-bold text-purple-900">Super Admin & Secret Rooms 🔒</div>
-          <div class="text-[11px] text-purple-700 mt-0.5">Restricted rooms (e.g., ICT Hosting/Domain/Licenses) are completely hidden unless explicitly unlocked per user.</div>
+          <div class="text-[11px] text-purple-700 mt-0.5">Restricted rooms (e.g., ICT Vault, Infirmary Medicine) are hidden unless explicitly unlocked per user.</div>
         </div>
       </div>
 
@@ -46,7 +46,7 @@
             <h3 class="font-bold text-sm text-slate-800 flex items-center gap-2">
               <i data-lucide="building-2" class="w-4 h-4 text-purple-600"></i> Rooms, Laboratories & Secret Vaults 🔒
             </h3>
-            <p class="text-[11px] text-slate-400">Toggle "Secret / Restricted" to hide sensitive ICT rooms (Domains, Hosting, Software Licenses) from standard staff</p>
+            <p class="text-[11px] text-slate-400">Toggle "Secret / Restricted" to hide sensitive rooms (ICT Vault, Infirmary/Nurse Room) from standard staff</p>
           </div>
           <button onclick="addNewLabRoom()" class="px-3.5 py-2 rounded-xl bg-gradient-to-r from-indigo-600 to-purple-600 text-white text-xs font-semibold hover:opacity-95 flex items-center gap-1.5 shadow-sm">
             <i data-lucide="plus" class="w-3.5 h-3.5"></i> Add New Room / Secret Vault
@@ -61,9 +61,9 @@
         <div class="p-4 border-b border-slate-100 flex flex-wrap items-center justify-between gap-3">
           <div>
             <h3 class="font-bold text-sm text-slate-800 flex items-center gap-2">
-              <i data-lucide="users" class="w-4 h-4 text-indigo-600"></i> Registered Staff & Role Assignments
+              <i data-lucide="users" class="w-4 h-4 text-indigo-600"></i> Registered Staff, Custom Titles & Role Assignments
             </h3>
-            <p class="text-[11px] text-slate-400">Assign roles and manage secret room access keys</p>
+            <p class="text-[11px] text-slate-400">Assign system roles, custom display titles (e.g. School Nurse), and secret room access keys</p>
           </div>
           <div class="flex items-center gap-2">
             <select id="roleFilter" onchange="renderUsersTable()" class="px-3 py-1.5 rounded-xl border border-slate-200 bg-white text-xs">
@@ -75,7 +75,7 @@
               <option value="Admin">Admin</option>
               <option value="Super Admin">Super Admin</option>
             </select>
-            <input type="text" id="userSearchInput" onkeyup="renderUsersTable()" placeholder="Search Name or Email..." class="px-3.5 py-1.5 rounded-xl border border-slate-200 bg-white text-xs w-52" />
+            <input type="text" id="userSearchInput" onkeyup="renderUsersTable()" placeholder="Search Name, Title or Email..." class="px-3.5 py-1.5 rounded-xl border border-slate-200 bg-white text-xs w-56" />
           </div>
         </div>
 
@@ -85,7 +85,8 @@
               <tr class="bg-slate-50/90 border-b border-slate-200 text-[11px] font-semibold text-slate-500 uppercase">
                 <th class="p-3.5">Staff Member</th>
                 <th class="p-3.5">Email Address</th>
-                <th class="p-3.5">Current Role</th>
+                <th class="p-3.5">Job Title (Display)</th>
+                <th class="p-3.5">System Role</th>
                 <th class="p-3.5">Secret Room Keys</th>
                 <th class="p-3.5 text-right">Change Role</th>
               </tr>
@@ -104,7 +105,7 @@
     initIPSPage({
       activePage: 'admin',
       title: 'User & Rooms Management',
-      subtitle: 'Manage staff roles, rooms, and restricted ICT asset vaults',
+      subtitle: 'Manage staff roles, custom job titles, rooms, and restricted asset vaults',
       allowedRoles: ['Super Admin'],
       onReady: () => {
         renderUsersTable();
@@ -131,7 +132,7 @@
         const uRole = u.role || 'Teacher';
         if (roleF !== 'All' && uRole !== roleF) return false;
         if (q) {
-          const hay = `${u.name || ''} ${u.email || ''} ${uRole}`.toLowerCase();
+          const hay = `${u.name || ''} ${u.email || ''} ${u.jobTitle || ''} ${uRole}`.toLowerCase();
           if (!hay.includes(q)) return false;
         }
         return true;
@@ -139,7 +140,7 @@
 
       const tbody = document.getElementById('usersTbody');
       if (filtered.length === 0) {
-        tbody.innerHTML = '<tr><td colspan="5" class="p-8 text-center text-slate-400">No users found matching your filter.</td></tr>';
+        tbody.innerHTML = '<tr><td colspan="6" class="p-8 text-center text-slate-400">No users found matching your filter.</td></tr>';
         return;
       }
 
@@ -169,6 +170,15 @@
             </td>
             <td class="p-3.5 font-mono text-[11px] text-slate-600">${u.email || '-'}</td>
             <td class="p-3.5">
+              <input
+                type="text"
+                value="${(u.jobTitle || '').replace(/"/g, '&quot;')}"
+                placeholder="e.g., School Nurse"
+                onchange="updateUserJobTitle('${u.uid}', this.value)"
+                class="w-36 px-2.5 py-1 rounded-lg border border-slate-200 bg-white text-xs text-slate-700 focus:border-indigo-400 focus:outline-none"
+              />
+            </td>
+            <td class="p-3.5">
               <span class="px-2.5 py-0.5 rounded-full text-[11px] font-semibold ${roleBadges[uRole] || 'bg-slate-100 text-slate-700'}">${uRole}</span>
             </td>
             <td class="p-3.5">${keysBadge}</td>
@@ -180,6 +190,22 @@
           </tr>
         `;
       }).join('');
+    }
+
+    async function updateUserJobTitle(uid, newTitle) {
+      const targetUser = (window.IPS.users || []).find(u => u.uid === uid);
+      if (!targetUser) return;
+
+      const cleanTitle = String(newTitle || '').trim();
+      await db.collection('user').doc(uid).update({ jobTitle: cleanTitle });
+      Swal.fire({
+        toast: true,
+        position: 'top-end',
+        icon: 'success',
+        title: cleanTitle ? `Title set to "${cleanTitle}"` : 'Custom job title cleared',
+        showConfirmButton: false,
+        timer: 2000
+      });
     }
 
     async function updateUserRole(uid, newRole) {
@@ -268,10 +294,11 @@
 
       const checkboxesHtml = nonSuperUsers.map(u => {
         const hasKey = Array.isArray(u.allowedLabs) && u.allowedLabs.includes(roomName);
+        const titleLabel = u.jobTitle ? ` • <span class="text-indigo-600 font-semibold">${u.jobTitle}</span>` : '';
         return `
           <label class="flex items-center justify-between p-2 rounded-lg border border-slate-200 hover:bg-slate-50 cursor-pointer">
             <div>
-              <div class="font-bold text-slate-800 text-xs">${u.name || u.email}</div>
+              <div class="font-bold text-slate-800 text-xs">${u.name || u.email}${titleLabel}</div>
               <div class="text-[10px] text-slate-400">${u.email} • ${u.role}</div>
             </div>
             <input type="checkbox" class="secret-key-cb w-4 h-4 accent-indigo-600" value="${u.uid}" ${hasKey ? 'checked' : ''} />
@@ -321,7 +348,7 @@
           <div class="text-left text-xs space-y-3">
             <div>
               <label class="block font-semibold text-slate-600 mb-1">Room / Vault Name *</label>
-              <input id="swalRoomName" class="w-full px-3 py-2 rounded-lg border border-slate-200" placeholder="e.g., ICT & IT Infrastructure" />
+              <input id="swalRoomName" class="w-full px-3 py-2 rounded-lg border border-slate-200" placeholder="e.g., Infirmary / Nurse Room" />
             </div>
             <label class="flex items-start gap-2.5 p-3 rounded-xl bg-purple-50 border border-purple-200 cursor-pointer">
               <input id="swalRoomSecret" type="checkbox" class="mt-0.5 w-4 h-4 accent-purple-700" />
