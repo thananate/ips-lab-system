@@ -23,18 +23,18 @@
     <main class="flex-1 p-4 md:p-8 space-y-6">
       <div id="sharedHeader" class="flex flex-col sm:flex-row sm:items-center justify-between gap-4"></div>
 
-      <!-- ROLE PERMISSION SUMMARY -->
+      <!-- PERMISSION ARCHITECTURE SUMMARY -->
       <div class="glass-card rounded-2xl p-4 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 text-xs">
         <div class="p-3 rounded-xl bg-slate-50 border border-slate-200">
-          <div class="font-bold text-slate-800">Teacher / Staff / Office Staff</div>
-          <div class="text-[11px] text-slate-500 mt-0.5">Access Dashboard, Equipment Request, and public Inventory Rooms. (<b>Staff</b> also accesses Repair & MA).</div>
+          <div class="font-bold text-slate-800">1. Custom Job Titles</div>
+          <div class="text-[11px] text-slate-500 mt-0.5">Type any school position in <b>Job Title</b> (e.g., <i>School Nurse</i>, <i>IT Support</i>, <i>Librarian</i>) to display on their profile.</div>
         </div>
         <div class="p-3 rounded-xl bg-indigo-50/70 border border-indigo-200">
-          <div class="font-bold text-indigo-900">Lab Staff & Custom Titles (e.g. School Nurse)</div>
-          <div class="text-[11px] text-indigo-700 mt-0.5">Manage room stock, create categories, approve requests, and log repairs. Use <b>Job Title</b> to display exact school positions.</div>
+          <div class="font-bold text-indigo-900">2. Per-User Menu Access (Checkboxes)</div>
+          <div class="text-[11px] text-indigo-700 mt-0.5">Click <b>Menus</b> on any user row to tick/untick exact sidebar modules they can open, independent of their base role.</div>
         </div>
         <div class="p-3 rounded-xl bg-purple-50/70 border border-purple-200">
-          <div class="font-bold text-purple-900">Super Admin & Secret Rooms 🔒</div>
+          <div class="font-bold text-purple-900">3. Secret Rooms & Vaults 🔒</div>
           <div class="text-[11px] text-purple-700 mt-0.5">Restricted rooms (e.g., ICT Vault, Infirmary Medicine) are hidden unless explicitly unlocked per user.</div>
         </div>
       </div>
@@ -56,14 +56,14 @@
         <div id="labsGrid" class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3"></div>
       </div>
 
-      <!-- USER & ROLE MANAGEMENT TABLE -->
+      <!-- USER, MENU PERMISSIONS & ROLE MANAGEMENT TABLE -->
       <div class="glass-card rounded-2xl overflow-hidden">
         <div class="p-4 border-b border-slate-100 flex flex-wrap items-center justify-between gap-3">
           <div>
             <h3 class="font-bold text-sm text-slate-800 flex items-center gap-2">
-              <i data-lucide="users" class="w-4 h-4 text-indigo-600"></i> Registered Staff, Custom Titles & Role Assignments
+              <i data-lucide="users" class="w-4 h-4 text-indigo-600"></i> Registered Staff, Menu Permissions & Roles
             </h3>
-            <p class="text-[11px] text-slate-400">Assign system roles, custom display titles (e.g. School Nurse), and secret room access keys</p>
+            <p class="text-[11px] text-slate-400">Customize job titles, tick individual menu permissions, assign secret room keys, or switch base roles</p>
           </div>
           <div class="flex items-center gap-2">
             <select id="roleFilter" onchange="renderUsersTable()" class="px-3 py-1.5 rounded-xl border border-slate-200 bg-white text-xs">
@@ -86,7 +86,8 @@
                 <th class="p-3.5">Staff Member</th>
                 <th class="p-3.5">Email Address</th>
                 <th class="p-3.5">Job Title (Display)</th>
-                <th class="p-3.5">System Role</th>
+                <th class="p-3.5">Base Role</th>
+                <th class="p-3.5">Menu Access</th>
                 <th class="p-3.5">Secret Room Keys</th>
                 <th class="p-3.5 text-right">Change Role</th>
               </tr>
@@ -105,7 +106,7 @@
     initIPSPage({
       activePage: 'admin',
       title: 'User & Rooms Management',
-      subtitle: 'Manage staff roles, custom job titles, rooms, and restricted asset vaults',
+      subtitle: 'Manage staff menu permissions, custom job titles, rooms, and restricted asset vaults',
       allowedRoles: ['Super Admin'],
       onReady: () => {
         renderUsersTable();
@@ -118,6 +119,7 @@
       const q = String(document.getElementById('userSearchInput').value || '').toLowerCase();
       const users = Array.isArray(window.IPS.users) ? window.IPS.users : [];
       const restrictedRooms = (window.IPS.labDocs || []).filter(l => l.isRestricted).map(l => l.name);
+      const totalMenusCount = IPS_MENU_ITEMS.length;
 
       const roleBadges = {
         'Teacher': 'bg-slate-100 text-slate-700',
@@ -140,7 +142,7 @@
 
       const tbody = document.getElementById('usersTbody');
       if (filtered.length === 0) {
-        tbody.innerHTML = '<tr><td colspan="6" class="p-8 text-center text-slate-400">No users found matching your filter.</td></tr>';
+        tbody.innerHTML = '<tr><td colspan="7" class="p-8 text-center text-slate-400">No users found matching your filter.</td></tr>';
         return;
       }
 
@@ -148,12 +150,26 @@
         const uRole = u.role || 'Teacher';
         const isSelf = u.uid === (window.IPS.user || {}).uid;
         const userKeys = (Array.isArray(u.allowedLabs) ? u.allowedLabs : []).filter(r => restrictedRooms.includes(r));
+        const effectiveMenus = getUserAllowedMenus(u);
+        const isCustomMenus = Array.isArray(u.allowedMenus);
 
         let keysBadge = '<span class="text-[10px] text-slate-400">None</span>';
         if (uRole === 'Super Admin') {
           keysBadge = '<span class="px-2 py-0.5 rounded bg-purple-100 text-purple-800 text-[10px] font-bold">🔓 Master Access (All)</span>';
         } else if (userKeys.length > 0) {
           keysBadge = userKeys.map(k => `<span class="px-2 py-0.5 rounded bg-amber-100 text-amber-900 text-[10px] font-semibold mr-1">🔑 ${k}</span>`).join('');
+        }
+
+        let menuCellHtml = '';
+        if (uRole === 'Super Admin') {
+          menuCellHtml = `<span class="px-2 py-1 rounded-lg bg-purple-50 text-purple-700 border border-purple-200 text-[10px] font-bold">All Menus (${totalMenusCount}/${totalMenusCount})</span>`;
+        } else {
+          menuCellHtml = `
+            <button type="button" onclick="manageUserMenus('${u.uid}')" class="px-2.5 py-1 rounded-lg border ${isCustomMenus ? 'bg-indigo-50 text-indigo-700 border-indigo-200 hover:bg-indigo-100' : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'} text-[11px] font-semibold flex items-center gap-1.5">
+              <span>${isCustomMenus ? 'Custom' : 'Default'} (${effectiveMenus.length}/${totalMenusCount})</span>
+              <span class="text-[10px] underline">Edit</span>
+            </button>
+          `;
         }
 
         return `
@@ -181,6 +197,7 @@
             <td class="p-3.5">
               <span class="px-2.5 py-0.5 rounded-full text-[11px] font-semibold ${roleBadges[uRole] || 'bg-slate-100 text-slate-700'}">${uRole}</span>
             </td>
+            <td class="p-3.5">${menuCellHtml}</td>
             <td class="p-3.5">${keysBadge}</td>
             <td class="p-3.5 text-right">
               <select onchange="updateUserRole('${u.uid}', this.value)" class="px-2.5 py-1.5 rounded-lg border border-slate-200 text-xs bg-white font-medium">
@@ -190,6 +207,77 @@
           </tr>
         `;
       }).join('');
+    }
+
+    async function manageUserMenus(uid) {
+      const targetUser = (window.IPS.users || []).find(u => u.uid === uid);
+      if (!targetUser) return;
+
+      const uRole = targetUser.role || 'Teacher';
+      const currentMenus = getUserAllowedMenus(targetUser);
+      const displayName = targetUser.jobTitle
+        ? `${targetUser.name || targetUser.email} (${targetUser.jobTitle})`
+        : (targetUser.name || targetUser.email);
+
+      const checkboxesHtml = IPS_MENU_ITEMS.map(m => {
+        const checked = currentMenus.includes(m.id) ? 'checked' : '';
+        return `
+          <label class="flex items-center justify-between p-2.5 rounded-xl border border-slate-200 hover:bg-indigo-50/50 cursor-pointer">
+            <div>
+              <div class="font-bold text-slate-800 text-xs">${m.label}</div>
+              <div class="text-[10px] text-slate-400 font-mono">${m.href}</div>
+            </div>
+            <input type="checkbox" class="user-menu-cb w-4 h-4 accent-indigo-600" value="${m.id}" ${checked} />
+          </label>
+        `;
+      }).join('');
+
+      const result = await Swal.fire({
+        title: 'Menu Access Permissions',
+        html: `
+          <div class="text-left text-xs space-y-2.5">
+            <div class="p-2.5 rounded-xl bg-slate-50 border border-slate-200">
+              <div class="font-bold text-slate-800">${displayName}</div>
+              <div class="text-[11px] text-slate-500">Base Role: <b>${uRole}</b> • Tick the menus this user is allowed to access:</div>
+            </div>
+            <div class="max-h-72 overflow-y-auto space-y-1.5 pr-1">${checkboxesHtml}</div>
+          </div>
+        `,
+        showCancelButton: true,
+        showDenyButton: true,
+        confirmButtonText: 'Save Menu Permissions',
+        denyButtonText: 'Reset to Role Default',
+        confirmButtonColor: '#4f46e5',
+        denyButtonColor: '#64748b'
+      });
+
+      if (result.isDenied) {
+        const defaultMenus = [...(DEFAULT_ROLE_MENUS[uRole] || ['index', 'request', 'stock'])];
+        await db.collection('user').doc(uid).update({ allowedMenus: defaultMenus });
+        Swal.fire({
+          toast: true,
+          position: 'top-end',
+          icon: 'success',
+          title: `Reset menus to ${uRole} default (${defaultMenus.length} menus)`,
+          showConfirmButton: false,
+          timer: 2200
+        });
+        return;
+      }
+
+      if (!result.isConfirmed) return;
+
+      const selectedMenus = Array.from(document.querySelectorAll('.user-menu-cb:checked')).map(cb => cb.value);
+      await db.collection('user').doc(uid).update({ allowedMenus: selectedMenus });
+
+      Swal.fire({
+        toast: true,
+        position: 'top-end',
+        icon: 'success',
+        title: `Saved ${selectedMenus.length} allowed menu(s) for ${targetUser.name || targetUser.email}`,
+        showConfirmButton: false,
+        timer: 2200
+      });
     }
 
     async function updateUserJobTitle(uid, newTitle) {
@@ -212,14 +300,18 @@
       const targetUser = (window.IPS.users || []).find(u => u.uid === uid);
       if (!targetUser) return;
 
-      await db.collection('user').doc(uid).update({ role: newRole });
+      const defaultForNewRole = [...(DEFAULT_ROLE_MENUS[newRole] || ['index', 'request', 'stock'])];
+      await db.collection('user').doc(uid).update({
+        role: newRole,
+        allowedMenus: defaultForNewRole
+      });
       Swal.fire({
         toast: true,
         position: 'top-end',
         icon: 'success',
-        title: `${targetUser.name || targetUser.email} is now ${newRole}`,
+        title: `${targetUser.name || targetUser.email} is now ${newRole} (${defaultForNewRole.length} default menus)`,
         showConfirmButton: false,
-        timer: 2000
+        timer: 2200
       });
     }
 
