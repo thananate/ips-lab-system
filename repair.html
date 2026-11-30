@@ -357,6 +357,7 @@
 
     initIPSPage({
       activePage: 'repair',
+      menuId: 'repair',
       title: 'Repair & Maintenance (MA)',
       subtitle: 'Track equipment repairs, vendor SLA turnarounds, and MA contract renewals',
       allowedRoles: ['Lab Staff', 'Staff', 'Admin', 'Super Admin'],
@@ -1100,18 +1101,23 @@
     // 4. EXCEL / CSV EXPORT
     // =========================================================================
     function exportCurrentTabCSV() {
+      const allowedLabs = getUserAllowedLabs(window.IPS.user);
       const today = new Date().toISOString().slice(0, 10);
       if (currentMainTab === 'repair') {
         const headers = ['Repair ID', 'Sent Date', 'Equipment', 'Lab', 'Qty', 'Source', 'Issue', 'Vendor', 'Est. Cost (THB)', 'Status', 'Completed Date', 'Owner'];
-        const rows = (window.IPS.repairs || []).map(r => [
-          r.id, r.sentDate, r.equipmentName, r.lab, r.qty, r.source, r.issue, r.vendor, r.cost || 0, r.status, r.completedDate || '-', r.reportedBy
-        ]);
+        const rows = (window.IPS.repairs || [])
+          .filter(r => allowedLabs.includes(r.lab))
+          .map(r => [
+            r.id, r.sentDate, r.equipmentName, r.lab, r.qty, r.source, r.issue, r.vendor, r.cost || 0, r.status, r.completedDate || '-', r.reportedBy
+          ]);
         exportDataToCSV(`IPS_Repairs_${today}.csv`, headers, rows);
       } else {
         const headers = ['MA ID', 'System / Equipment', 'Lab', 'Vendor', 'Contract No.', 'Start Date', 'Expiry / Next Due', 'Days Remaining', 'Contract Value (THB)', 'Drive Folder'];
-        const rows = (window.IPS.maSchedules || []).map(m => [
-          m.id, m.title, m.lab, m.vendor, m.contractNo, m.startDate, m.endDate, getDaysRemaining(m.endDate), m.cost || 0, m.driveFolderLink || ''
-        ]);
+        const rows = (window.IPS.maSchedules || [])
+          .filter(m => allowedLabs.includes(m.lab))
+          .map(m => [
+            m.id, m.title, m.lab, m.vendor, m.contractNo, m.startDate, m.endDate, getDaysRemaining(m.endDate), m.cost || 0, m.driveFolderLink || ''
+          ]);
         exportDataToCSV(`IPS_MA_Schedules_${today}.csv`, headers, rows);
       }
     }
