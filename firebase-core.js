@@ -1,5 +1,5 @@
 // =========================================================================
-// IPS ASSET SYSTEM - SHARED FIREBASE CORE & RESTRICTED ROOMS GUARD (V3.1)
+// IPS ASSET SYSTEM - SHARED FIREBASE CORE & GRANULAR MENU GUARD (V3.2)
 // =========================================================================
 const firebaseConfig = {
   apiKey: "AIzaSyCRotp0yrhYGc8zctl1Yo7Fknxz0AJnEZU",
@@ -22,6 +22,28 @@ const IPS_EMAIL_WEBHOOK_URL = "";
 
 const DEFAULT_LABS = ['Primary', 'Physics', 'Chemistry', 'Biology', 'Mathematics Resource'];
 
+// Master list of all system menus for per-user checkbox assignment
+const IPS_MENU_ITEMS = [
+  { id: 'index', href: 'index.html', label: 'Dashboard (Home)', icon: 'layout-dashboard' },
+  { id: 'request', href: 'request.html', label: 'Equipment Request', icon: 'file-plus-2' },
+  { id: 'approve', href: 'approve.html', label: 'Asset Admin Section', icon: 'check-square' },
+  { id: 'stock', href: 'stock.html', label: 'Inventory & Stock', icon: 'boxes' },
+  { id: 'purchase', href: 'purchase.html', label: 'Procurement (Purchase)', icon: 'shopping-cart' },
+  { id: 'repair', href: 'repair.html', label: 'Repair & MA', icon: 'wrench' },
+  { id: 'report', href: 'report.html', label: 'Analytics & Reports', icon: 'bar-chart-3' },
+  { id: 'admin', href: 'admin.html', label: 'User & Rooms Management', icon: 'users' }
+];
+
+// Default menu templates per base role (used when a user has no custom allowedMenus array yet)
+const DEFAULT_ROLE_MENUS = {
+  'Teacher': ['index', 'request', 'stock'],
+  'Office Staff': ['index', 'request', 'stock'],
+  'Staff': ['index', 'request', 'stock', 'repair'],
+  'Lab Staff': ['stock', 'purchase', 'approve', 'repair', 'index'],
+  'Admin': ['index', 'request', 'approve', 'stock', 'purchase', 'repair', 'report'],
+  'Super Admin': ['index', 'request', 'approve', 'stock', 'purchase', 'repair', 'report', 'admin']
+};
+
 window.IPS = {
   user: null,
   labs: [...DEFAULT_LABS],
@@ -34,6 +56,26 @@ window.IPS = {
   maSchedules: [],
   users: []
 };
+
+// Get effective allowed menu IDs for a user (supports per-user custom allowedMenus or falls back to role template)
+function getUserAllowedMenus(user) {
+  if (!user) return [];
+  if (user.role === 'Super Admin') {
+    return IPS_MENU_ITEMS.map(m => m.id);
+  }
+  if (Array.isArray(user.allowedMenus)) {
+    return user.allowedMenus;
+  }
+  return DEFAULT_ROLE_MENUS[user.role] || ['index', 'request', 'stock'];
+}
+
+// Check if a user is permitted to access a specific page/menu ID
+function canAccessMenu(user, menuId) {
+  if (!user) return false;
+  if (user.role === 'Super Admin') return true;
+  if (!menuId) return true;
+  return getUserAllowedMenus(user).includes(menuId);
+}
 
 // Check if a room is marked as Restricted / Private (e.g., ICT Assets, Nurse Room)
 function isRoomRestricted(roomName) {
@@ -234,38 +276,27 @@ function renderSharedLayout(activePage, pageTitle, pageSubtitle) {
     : role;
   const allowedLabs = getUserAllowedLabs(user);
   const restrictedCount = allowedLabs.filter(r => isRoomRestricted(r)).length;
+  const allowedMenuIds = getUserAllowedMenus(user);
 
-  let menus = [
-    { href: 'index.html', id: 'index', label: 'Dashboard (Home)', icon: 'layout-dashboard', roles: ['Teacher', 'Staff', 'Office Staff', 'Lab Staff', 'Admin', 'Super Admin'] },
-    { href: 'request.html', id: 'request', label: 'Equipment Request', icon: 'file-plus-2', roles: ['Teacher', 'Staff', 'Office Staff', 'Admin', 'Super Admin'] },
-    { href: 'approve.html', id: 'approve', label: 'Asset Admin Section', icon: 'check-square', roles: ['Lab Staff', 'Admin', 'Super Admin'] },
-    { href: 'stock.html', id: 'stock', label: 'Inventory & Stock', icon: 'boxes', roles: ['Teacher', 'Staff', 'Office Staff', 'Lab Staff', 'Admin', 'Super Admin'] },
-    { href: 'purchase.html', id: 'purchase', label: 'Procurement (Purchase)', icon: 'shopping-cart', roles: ['Lab Staff', 'Admin', 'Super Admin'] },
-    { href: 'repair.html', id: 'repair', label: 'Repair & MA', icon: 'wrench', roles: ['Lab Staff', 'Staff', 'Admin', 'Super Admin'] },
-    { href: 'report.html', id: 'report', label: 'Analytics & Reports', icon: 'bar-chart-3', roles: ['Admin', 'Super Admin'] },
-    { href: 'admin.html', id: 'admin', label: 'User & Rooms Management', icon: 'users', roles: ['Super Admin'] }
-  ];
+  let orderedMenuDefs = [...IPS_MENU_ITEMS];
 
-  // Custom menu ordering specifically for Lab Staff: 1. Stock -> 2. Purchase -> 3. Asset Admin Section -> 4. Repair & MA -> 5. Home
-  if (role === 'Lab Staff') {
-    menus = [
-      { href: 'stock.html', id: 'stock', label: 'Inventory & Stock', icon: 'boxes', roles: ['Lab Staff'] },
-      { href: 'purchase.html', id: 'purchase', label: 'Procurement (Purchase)', icon: 'shopping-cart', roles: ['Lab Staff'] },
-      { href: 'approve.html', id: 'approve', label: 'Asset Admin Section', icon: 'check-square', roles: ['Lab Staff'] },
-      { href: 'repair.html', id: 'repair', label: 'Repair & MA', icon: 'wrench', roles: ['Lab Staff'] },
-      { href: 'index.html', id: 'index', label: 'Dashboard (Home)', icon: 'layout-dashboard', roles: ['Lab Staff'] }
-    ];
+  // Keep Lab Staff preferred ordering when using default Lab Staff menu set
+  if (role === 'Lab Staff' && !Array.isArray(user.allowedMenus)) {
+    const labOrder = ['stock', 'purchase', 'approve', 'repair', 'index'];
+    orderedMenuDefs = labOrder.map(id => IPS_MENU_ITEMS.find(m => m.id === id)).filter(Boolean);
   }
 
-  const navLinks = menus.filter(m => m.roles.includes(role)).map(m => {
-    const isActive = m.id === activePage;
-    return `
-      <a href="${m.href}" class="flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-xs font-medium transition ${isActive ? 'bg-gradient-to-r from-blue-600 to-purple-600 text-white shadow-sm' : 'text-slate-600 hover:bg-indigo-50 hover:text-indigo-700'}">
-        <i data-lucide="${m.icon}" class="w-4 h-4"></i>
-        <span>${m.label}</span>
-      </a>
-    `;
-  }).join('');
+  const navLinks = orderedMenuDefs
+    .filter(m => allowedMenuIds.includes(m.id))
+    .map(m => {
+      const isActive = m.id === activePage;
+      return `
+        <a href="${m.href}" class="flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-xs font-medium transition ${isActive ? 'bg-gradient-to-r from-blue-600 to-purple-600 text-white shadow-sm' : 'text-slate-600 hover:bg-indigo-50 hover:text-indigo-700'}">
+          <i data-lucide="${m.icon}" class="w-4 h-4"></i>
+          <span>${m.label}</span>
+        </a>
+      `;
+    }).join('');
 
   const sidebarEl = document.getElementById('sharedSidebar');
   if (sidebarEl) {
@@ -367,11 +398,17 @@ function initIPSPage({ activePage, title, subtitle, allowedRoles = null, require
       await db.collection('user').doc(firebaseUser.uid).set(profile);
     }
 
-    if (allowedRoles && !allowedRoles.includes(profile.role)) {
+    // Check granular menu access first; fallback to allowedRoles only if activePage isn't a registered menu
+    const isMenuTracked = IPS_MENU_ITEMS.some(m => m.id === activePage);
+    const hasAccess = isMenuTracked
+      ? canAccessMenu(profile, activePage)
+      : (!allowedRoles || allowedRoles.includes(profile.role));
+
+    if (!hasAccess) {
       Swal.fire({
         icon: 'error',
         title: 'Access Denied',
-        text: `Your role (${profile.role}) does not have permission to access this page.`
+        text: `You do not have menu permission to access this page.`
       }).then(() => {
         window.location.href = 'index.html';
       });
