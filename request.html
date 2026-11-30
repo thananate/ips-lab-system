@@ -42,7 +42,7 @@
               </div>
               <div>
                 <label class="block text-xs font-medium text-slate-600 mb-1">Usage Date *</label>
-                <input type="date" id="reqDate" onchange="refreshAvailableItems()" required class="w-full px-3 py-2 rounded-xl border border-slate-200 text-xs" />
+                <input type="date" id="reqDate" onchange="handleDateOrItemChange()" required class="w-full px-3 py-2 rounded-xl border border-slate-200 text-xs" />
               </div>
               <div class="grid grid-cols-2 gap-2">
                 <div>
@@ -81,12 +81,21 @@
                   <span class="text-[11px] text-slate-400">หากไม่มีในรายการด้านบน ให้พิมพ์ระบุเองที่นี่</span>
                 </div>
                 <div class="flex flex-wrap gap-2">
-                  <input type="text" id="customItemName" placeholder="พิมพ์ชื่ออุปกรณ์ / วัสดุที่ต้องการเบิก..." class="flex-1 min-w-[180px] px-3 py-2 rounded-xl border border-amber-200 text-xs bg-white focus:ring-2 focus:ring-amber-400 focus:outline-none" />
+                  <input type="text" id="customItemName" oninput="checkUnlistedLeadTimeNotice()" placeholder="พิมพ์ชื่ออุปกรณ์ / วัสดุที่ต้องการเบิก..." class="flex-1 min-w-[180px] px-3 py-2 rounded-xl border border-amber-200 text-xs bg-white focus:ring-2 focus:ring-amber-400 focus:outline-none" />
                   <input type="number" id="customItemQty" min="1" value="1" class="w-20 px-3 py-2 rounded-xl border border-amber-200 text-xs text-center bg-white" />
                   <input type="text" id="customItemUnit" value="pcs" placeholder="หน่วย (เช่น pcs, กล่อง)" class="w-24 px-3 py-2 rounded-xl border border-amber-200 text-xs text-center bg-white" />
                   <button type="button" onclick="addCustomItemToCart()" class="px-4 py-2 rounded-xl bg-amber-600 text-white text-xs font-semibold hover:bg-amber-700">
                     + Add Unlisted
                   </button>
+                </div>
+
+                <!-- 7 WORKING DAYS ADVANCE NOTICE BANNER -->
+                <div id="unlistedNoticeBox" class="hidden p-3 rounded-xl bg-rose-50 border border-rose-300 text-rose-800 text-xs flex items-start gap-2.5 shadow-sm">
+                  <i data-lucide="alert-triangle" class="w-4 h-4 text-rose-600 flex-shrink-0 mt-0.5"></i>
+                  <div class="leading-relaxed">
+                    <span class="font-bold">Notice:</span> For any equipment not on the list, please request it at least 1 week in advance so we have enough time to arrange it. Please strictly follow this rule. Thank you!
+                    <div id="workingDaysRemainingText" class="text-[11px] text-rose-600 font-semibold mt-1"></div>
+                  </div>
                 </div>
               </div>
 
@@ -115,22 +124,71 @@
   <script src="firebase-core.js"></script>
   <script>
     let cart = [];
+    const UNLISTED_NOTICE_MESSAGE = "Notice: For any equipment not on the list, please request it at least 1 week in advance so we have enough time to arrange it. Please strictly follow this rule. Thank you!";
 
     initIPSPage({
       activePage: 'request',
       title: 'Equipment & Asset Request',
       subtitle: 'Book laboratory equipment, chemicals, or office assets with real-time slot availability',
-      allowedRoles: ['Teacher', 'Staff', 'Office Staff', 'Admin', 'Super Admin'],
+      allowedRoles: ['Teacher', 'Staff', 'Office Staff', 'Lab Staff', 'Admin', 'Super Admin'],
       onReady: () => {
         populateLabDropdown();
         const tomorrow = new Date();
         tomorrow.setDate(tomorrow.getDate() + 1);
         document.getElementById('reqDate').value = tomorrow.toISOString().slice(0, 10);
-        refreshAvailableItems();
+        handleDateOrItemChange();
         renderCart();
         renderMyRequests();
       }
     });
+
+    // Calculate working days (Mon-Fri) between today and targetDateStr (YYYY-MM-DD)
+    function getWorkingDaysAhead(targetDateStr) {
+      if (!targetDateStr) return 0;
+      const today = new Date();
+      today.setHours(0, 0, 0, 0);
+
+      const parts = targetDateStr.split('-');
+      const target = new Date(Number(parts[0]), Number(parts[1]) - 1, Number(parts[2]));
+      target.setHours(0, 0, 0, 0);
+
+      if (target <= today) return 0;
+
+      let workingDays = 0;
+      const cursor = new Date(today);
+      while (cursor < target) {
+        cursor.setDate(cursor.getDate() + 1);
+        const day = cursor.getDay(); // 0 = Sun, 6 = Sat
+        if (day !== 0 && day !== 6) {
+          workingDays++;
+        }
+      }
+      return workingDays;
+    }
+
+    function checkUnlistedLeadTimeNotice() {
+      const dateStr = document.getElementById('reqDate').value;
+      const typingCustom = document.getElementById('customItemName').value.trim().length > 0;
+      const hasUnlistedInCart = cart.some(c => c.isUnlisted);
+      const workingDays = getWorkingDaysAhead(dateStr);
+
+      const noticeBox = document.getElementById('unlistedNoticeBox');
+      const daysText = document.getElementById('workingDaysRemainingText');
+
+      // Show notice if user is typing or has added an unlisted item AND lead time is <= 7 working days
+      if ((typingCustom || hasUnlistedInCart) && workingDays <= 7) {
+        noticeBox.classList.remove('hidden');
+        daysText.textContent = `(Selected usage date is ${workingDays} working day${workingDays === 1 ? '' : 's'} from today — minimum 7 working days required)`;
+      } else {
+        noticeBox.classList.add('hidden');
+      }
+      if (window.lucide) lucide.createIcons();
+    }
+
+    function handleDateOrItemChange() {
+      refreshAvailableItems();
+      checkUnlistedLeadTimeNotice();
+    }
 
     function populateLabDropdown() {
       const labs = getUserAllowedLabs(window.IPS.user);
@@ -205,6 +263,17 @@
         return Swal.fire('Invalid Quantity', 'กรุณาระบุจำนวนตั้งแต่ 1 ขึ้นไป', 'warning');
       }
 
+      const dateStr = document.getElementById('reqDate').value;
+      const workingDays = getWorkingDaysAhead(dateStr);
+      if (workingDays <= 7) {
+        Swal.fire({
+          icon: 'warning',
+          title: 'Advance Request Notice (< 7 Working Days)',
+          text: UNLISTED_NOTICE_MESSAGE,
+          confirmButtonColor: '#d97706'
+        });
+      }
+
       const existing = cart.find(c => c.isUnlisted && c.name.toLowerCase() === name.toLowerCase() && c.unit.toLowerCase() === unit.toLowerCase());
       if (existing) {
         existing.requestedQty += qty;
@@ -223,11 +292,13 @@
       document.getElementById('customItemName').value = '';
       document.getElementById('customItemQty').value = 1;
       renderCart();
+      checkUnlistedLeadTimeNotice();
     }
 
     function removeCartItem(idx) {
       cart.splice(idx, 1);
       renderCart();
+      checkUnlistedLeadTimeNotice();
     }
 
     function renderCart() {
@@ -260,17 +331,35 @@
         return Swal.fire('Invalid Time', 'End time must be after start time.', 'warning');
       }
 
+      const useDate = document.getElementById('reqDate').value;
+      const hasUnlisted = cart.some(i => i.isUnlisted);
+      const workingDays = getWorkingDaysAhead(useDate);
+
+      if (hasUnlisted && workingDays <= 7) {
+        const confirmRes = await Swal.fire({
+          icon: 'warning',
+          title: 'Advance Notice Required',
+          text: UNLISTED_NOTICE_MESSAGE,
+          showCancelButton: true,
+          confirmButtonText: 'Acknowledge & Submit',
+          cancelButtonText: 'Change Date',
+          confirmButtonColor: '#4f46e5'
+        });
+        if (!confirmRes.isConfirmed) return;
+      }
+
       const reqCode = 'REQ-' + String((window.IPS.requests || []).length + 1).padStart(3, '0');
       await db.collection('requests').add({
         requestCode: reqCode,
         lab: document.getElementById('reqLab').value,
         subject: document.getElementById('reqSubject').value.trim(),
-        useDate: document.getElementById('reqDate').value,
+        useDate: useDate,
         startTime: start,
         endTime: end,
         purpose: document.getElementById('reqPurpose').value.trim(),
         items: cart,
-        hasUnlistedItems: cart.some(i => i.isUnlisted),
+        hasUnlistedItems: hasUnlisted,
+        shortNoticeUnlisted: hasUnlisted && workingDays <= 7,
         requesterUid: window.IPS.user.uid,
         requesterName: window.IPS.user.name,
         requesterEmail: window.IPS.user.email || '',
@@ -281,6 +370,7 @@
 
       cart = [];
       renderCart();
+      checkUnlistedLeadTimeNotice();
       document.getElementById('reqPurpose').value = '';
       Swal.fire('Request Submitted', `Your request ${reqCode} is now pending Lab Staff / Admin approval.`, 'success');
     });
