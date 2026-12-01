@@ -33,8 +33,8 @@
           <form id="requestForm" class="space-y-4">
             <div class="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
               <div>
-                <label class="block text-xs font-medium text-slate-600 mb-1">Laboratory / Department Room *</label>
-                <select id="reqLab" onchange="refreshAvailableItems()" required class="w-full px-3 py-2 rounded-xl border border-slate-200 text-xs bg-white"></select>
+                <label class="block text-xs font-medium text-slate-600 mb-1">Usage Room / Department *</label>
+                <select id="reqLab" onchange="refreshAvailableItems(); renderCart();" required class="w-full px-3 py-2 rounded-xl border border-slate-200 text-xs bg-white"></select>
               </div>
               <div>
                 <label class="block text-xs font-medium text-slate-600 mb-1">Course / Subject / Activity *</label>
@@ -61,15 +61,36 @@
               <input type="text" id="reqPurpose" required placeholder="e.g., Acid-Base Titration Lab / Meeting Setup" class="w-full px-3 py-2 rounded-xl border border-slate-200 text-xs" />
             </div>
 
-            <!-- ITEM PICKER -->
+            <!-- ITEM PICKER (SEARCHABLE & CROSS-LAB) -->
             <div class="p-4 rounded-xl bg-slate-50 border border-slate-200 space-y-3">
-              <div class="text-xs font-bold text-slate-700">1. Select Items from Inventory</div>
-              <div class="flex flex-wrap gap-2">
-                <select id="itemPickerSelect" class="flex-1 min-w-[200px] px-3 py-2 rounded-xl border border-slate-200 text-xs bg-white"></select>
-                <input type="number" id="itemPickerQty" min="1" value="1" class="w-20 px-3 py-2 rounded-xl border border-slate-200 text-xs text-center bg-white" />
-                <button type="button" onclick="addItemToCart()" class="px-4 py-2 rounded-xl bg-indigo-600 text-white text-xs font-semibold hover:bg-indigo-700">
-                  + Add Item
-                </button>
+              <div class="flex flex-wrap items-center justify-between gap-2">
+                <div class="text-xs font-bold text-slate-700 flex items-center gap-1.5">
+                  <i data-lucide="search" class="w-3.5 h-3.5 text-indigo-600"></i> 1. Select Items from Inventory (พิมพ์ค้นหา / ยืมข้ามห้องได้)
+                </div>
+                <div class="inline-flex rounded-lg bg-white border border-slate-200 p-0.5 text-[11px]">
+                  <button type="button" id="scopeAllBtn" onclick="setSearchScope('all')" class="px-2.5 py-1 rounded-md font-semibold bg-indigo-600 text-white transition">
+                    ทุกห้องที่ยืมได้ (All Rooms)
+                  </button>
+                  <button type="button" id="scopeCurrentBtn" onclick="setSearchScope('current')" class="px-2.5 py-1 rounded-md font-medium text-slate-600 hover:bg-slate-50 transition">
+                    เฉพาะห้องที่เลือก
+                  </button>
+                </div>
+              </div>
+
+              <!-- SEARCH INPUT + DROPDOWN -->
+              <div class="space-y-2">
+                <div class="relative">
+                  <input type="text" id="itemSearchInput" oninput="refreshAvailableItems()" placeholder="พิมพ์ชื่ออุปกรณ์, สูตรเคมี หรือชื่อห้องเพื่อค้นหา..." class="w-full px-3.5 py-2 rounded-xl border border-indigo-200 text-xs bg-white focus:ring-2 focus:ring-indigo-400 focus:outline-none" />
+                  <span id="matchedCountBadge" class="absolute right-3 top-2 text-[10px] font-semibold text-indigo-600 bg-indigo-50 px-2 py-0.5 rounded-full">0 items</span>
+                </div>
+
+                <div class="flex flex-wrap gap-2">
+                  <select id="itemPickerSelect" class="flex-1 min-w-[220px] px-3 py-2 rounded-xl border border-slate-200 text-xs bg-white font-medium"></select>
+                  <input type="number" id="itemPickerQty" min="1" value="1" class="w-20 px-3 py-2 rounded-xl border border-slate-200 text-xs text-center bg-white" />
+                  <button type="button" onclick="addItemToCart()" class="px-4 py-2 rounded-xl bg-indigo-600 text-white text-xs font-semibold hover:bg-indigo-700 shadow-sm">
+                    + Add Item
+                  </button>
+                </div>
               </div>
 
               <!-- CUSTOM / UNLISTED ITEM INPUT -->
@@ -124,12 +145,14 @@
   <script src="firebase-core.js"></script>
   <script>
     let cart = [];
+    let searchScope = 'all'; // 'all' = ยืมข้ามห้องได้ทุกห้องที่ผู้ใช้มีสิทธิ์, 'current' = เฉพาะห้องที่เลือก
     const UNLISTED_NOTICE_MESSAGE = "Notice: For any equipment not on the list, please request it at least 1 week in advance so we have enough time to arrange it. Please strictly follow this rule. Thank you!";
 
     initIPSPage({
       activePage: 'request',
+      menuId: 'request',
       title: 'Equipment & Asset Request',
-      subtitle: 'Book laboratory equipment, chemicals, or office assets with real-time slot availability',
+      subtitle: 'Book laboratory equipment, chemicals, or office assets with cross-room search',
       allowedRoles: ['Teacher', 'Staff', 'Office Staff', 'Lab Staff', 'Admin', 'Super Admin'],
       onReady: () => {
         populateLabDropdown();
@@ -142,7 +165,20 @@
       }
     });
 
-    // Calculate working days (Mon-Fri) between today and targetDateStr (YYYY-MM-DD)
+    function setSearchScope(scope) {
+      searchScope = scope;
+      const allBtn = document.getElementById('scopeAllBtn');
+      const curBtn = document.getElementById('scopeCurrentBtn');
+      if (scope === 'all') {
+        allBtn.className = 'px-2.5 py-1 rounded-md font-semibold bg-indigo-600 text-white transition';
+        curBtn.className = 'px-2.5 py-1 rounded-md font-medium text-slate-600 hover:bg-slate-50 transition';
+      } else {
+        curBtn.className = 'px-2.5 py-1 rounded-md font-semibold bg-indigo-600 text-white transition';
+        allBtn.className = 'px-2.5 py-1 rounded-md font-medium text-slate-600 hover:bg-slate-50 transition';
+      }
+      refreshAvailableItems();
+    }
+
     function getWorkingDaysAhead(targetDateStr) {
       if (!targetDateStr) return 0;
       const today = new Date();
@@ -158,7 +194,7 @@
       const cursor = new Date(today);
       while (cursor < target) {
         cursor.setDate(cursor.getDate() + 1);
-        const day = cursor.getDay(); // 0 = Sun, 6 = Sat
+        const day = cursor.getDay();
         if (day !== 0 && day !== 6) {
           workingDays++;
         }
@@ -175,7 +211,6 @@
       const noticeBox = document.getElementById('unlistedNoticeBox');
       const daysText = document.getElementById('workingDaysRemainingText');
 
-      // Show notice if user is typing or has added an unlisted item AND lead time is <= 7 working days
       if ((typingCustom || hasUnlistedInCart) && workingDays <= 7) {
         noticeBox.classList.remove('hidden');
         daysText.textContent = `(Selected usage date is ${workingDays} working day${workingDays === 1 ? '' : 's'} from today — minimum 7 working days required)`;
@@ -196,22 +231,45 @@
     }
 
     function refreshAvailableItems() {
-      const lab = document.getElementById('reqLab').value;
+      const selectedLab = document.getElementById('reqLab').value;
+      const allowedLabs = getUserAllowedLabs(window.IPS.user);
+      const query = (document.getElementById('itemSearchInput').value || '').trim().toLowerCase();
       const date = document.getElementById('reqDate').value;
       const start = document.getElementById('reqStart').value;
       const end = document.getElementById('reqEnd').value;
 
-      const items = (window.IPS.equipments || []).filter(e => e.lab === lab && (e.status || 'Active') === 'Active');
+      const items = (window.IPS.equipments || []).filter(e => {
+        if ((e.status || 'Active') !== 'Active') return false;
+        if (!allowedLabs.includes(e.lab)) return false;
+        if (searchScope === 'current' && e.lab !== selectedLab) return false;
+
+        if (!query) return true;
+        const nameMatch = (e.name || '').toLowerCase().includes(query);
+        const formulaMatch = (e.formula || '').toLowerCase().includes(query);
+        const labMatch = (e.lab || '').toLowerCase().includes(query);
+        const skuMatch = (e.equipmentId || '').toLowerCase().includes(query);
+        return nameMatch || formulaMatch || labMatch || skuMatch;
+      });
+
+      items.sort((a, b) => {
+        if (a.lab === selectedLab && b.lab !== selectedLab) return -1;
+        if (a.lab !== selectedLab && b.lab === selectedLab) return 1;
+        return (a.name || '').localeCompare(b.name || '');
+      });
+
+      document.getElementById('matchedCountBadge').textContent = `${items.length} items`;
       const sel = document.getElementById('itemPickerSelect');
 
       if (items.length === 0) {
-        sel.innerHTML = '<option value="">No active items in this room</option>';
+        sel.innerHTML = `<option value="">ไม่พบอุปกรณ์ที่ตรงกับ "${query}"</option>`;
         return;
       }
 
       sel.innerHTML = items.map(eq => {
         const slotAvail = getAvailableForTimeSlot(eq.id, date, start, end);
-        return `<option value="${eq.id}">${eq.name} ${eq.formula ? '(' + eq.formula + ')' : ''} — Available: ${slotAvail} ${eq.unit || 'pcs'}</option>`;
+        const formulaTag = eq.formula ? ` (${eq.formula})` : '';
+        const roomTag = ` [${eq.lab}]`;
+        return `<option value="${eq.id}">${eq.name}${formulaTag}${roomTag} — Available: ${slotAvail} ${eq.unit || 'pcs'}</option>`;
       }).join('');
     }
 
@@ -232,7 +290,7 @@
       const totalRequested = (existing ? existing.requestedQty : 0) + qty;
 
       if (totalRequested > maxAvail) {
-        return Swal.fire('Insufficient Stock', `Only ${maxAvail} ${eq.unit || 'pcs'} available for this time slot.`, 'warning');
+        return Swal.fire('Insufficient Stock', `Only ${maxAvail} ${eq.unit || 'pcs'} available in ${eq.lab} for this time slot.`, 'warning');
       }
 
       if (existing) {
@@ -242,6 +300,7 @@
           eqDocId: eq.id,
           equipmentId: eq.equipmentId || '',
           name: eq.name,
+          sourceLab: eq.lab,
           unit: eq.unit || 'pcs',
           isConsumable: isConsumableOrChemical(eq),
           isUnlisted: false,
@@ -282,6 +341,7 @@
           eqDocId: '',
           equipmentId: 'UNLISTED',
           name: name,
+          sourceLab: '',
           unit: unit,
           isConsumable: true,
           isUnlisted: true,
@@ -303,20 +363,26 @@
 
     function renderCart() {
       const container = document.getElementById('cartItemsList');
+      const selectedUsageLab = document.getElementById('reqLab').value;
+
       if (cart.length === 0) {
-        container.innerHTML = '<div class="text-xs text-slate-400 italic py-2">No items added yet. Select an item above or type an unlisted item to add.</div>';
+        container.innerHTML = '<div class="text-xs text-slate-400 italic py-2">No items added yet. Search and select an item above or type an unlisted item to add.</div>';
         return;
       }
-      container.innerHTML = cart.map((item, idx) => `
-        <div class="flex items-center justify-between p-2.5 rounded-xl bg-white border ${item.isUnlisted ? 'border-amber-300 bg-amber-50/40' : 'border-slate-200'} text-xs">
-          <div class="flex flex-wrap items-center gap-1.5">
-            ${item.isUnlisted ? '<span class="px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 font-bold text-[10px]">Unlisted</span>' : ''}
-            <span class="font-bold text-slate-800">${item.name}</span>
-            <span class="px-2 py-0.5 rounded bg-indigo-50 text-indigo-700 font-semibold">${item.requestedQty} ${item.unit}</span>
+      container.innerHTML = cart.map((item, idx) => {
+        const isCrossLab = !item.isUnlisted && item.sourceLab && item.sourceLab !== selectedUsageLab;
+        return `
+          <div class="flex items-center justify-between p-2.5 rounded-xl bg-white border ${item.isUnlisted ? 'border-amber-300 bg-amber-50/40' : (isCrossLab ? 'border-purple-300 bg-purple-50/30' : 'border-slate-200')} text-xs">
+            <div class="flex flex-wrap items-center gap-1.5">
+              ${item.isUnlisted ? '<span class="px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 font-bold text-[10px]">Unlisted</span>' : ''}
+              ${isCrossLab ? `<span class="px-1.5 py-0.5 rounded bg-purple-100 text-purple-800 font-bold text-[10px]">ยืมข้ามห้อง: ${item.sourceLab}</span>` : (!item.isUnlisted && item.sourceLab ? `<span class="px-1.5 py-0.5 rounded bg-slate-100 text-slate-600 font-medium text-[10px]">${item.sourceLab}</span>` : '')}
+              <span class="font-bold text-slate-800">${item.name}</span>
+              <span class="px-2 py-0.5 rounded bg-indigo-50 text-indigo-700 font-semibold">${item.requestedQty} ${item.unit}</span>
+            </div>
+            <button type="button" onclick="removeCartItem(${idx})" class="text-rose-500 hover:text-rose-700 font-medium text-[11px]">Remove</button>
           </div>
-          <button type="button" onclick="removeCartItem(${idx})" class="text-rose-500 hover:text-rose-700 font-medium text-[11px]">Remove</button>
-        </div>
-      `).join('');
+        `;
+      }).join('');
     }
 
     document.getElementById('requestForm').addEventListener('submit', async (e) => {
@@ -331,8 +397,10 @@
         return Swal.fire('Invalid Time', 'End time must be after start time.', 'warning');
       }
 
+      const usageLab = document.getElementById('reqLab').value;
       const useDate = document.getElementById('reqDate').value;
       const hasUnlisted = cart.some(i => i.isUnlisted);
+      const hasCrossLab = cart.some(i => !i.isUnlisted && i.sourceLab && i.sourceLab !== usageLab);
       const workingDays = getWorkingDaysAhead(useDate);
 
       if (hasUnlisted && workingDays <= 7) {
@@ -351,7 +419,7 @@
       const reqCode = 'REQ-' + String((window.IPS.requests || []).length + 1).padStart(3, '0');
       await db.collection('requests').add({
         requestCode: reqCode,
-        lab: document.getElementById('reqLab').value,
+        lab: usageLab,
         subject: document.getElementById('reqSubject').value.trim(),
         useDate: useDate,
         startTime: start,
@@ -359,6 +427,7 @@
         purpose: document.getElementById('reqPurpose').value.trim(),
         items: cart,
         hasUnlistedItems: hasUnlisted,
+        hasCrossLabItems: hasCrossLab,
         shortNoticeUnlisted: hasUnlisted && workingDays <= 7,
         requesterUid: window.IPS.user.uid,
         requesterName: window.IPS.user.name,
@@ -369,6 +438,8 @@
       });
 
       cart = [];
+      document.getElementById('itemSearchInput').value = '';
+      refreshAvailableItems();
       renderCart();
       checkUnlistedLeadTimeNotice();
       document.getElementById('reqPurpose').value = '';
@@ -399,9 +470,12 @@
             <span class="px-2 py-0.5 rounded-full text-[10px] font-semibold ${badgeColors[r.status] || 'bg-slate-100'}">${r.status}</span>
           </div>
           <div class="font-bold text-slate-800">${r.subject || r.purpose}</div>
-          <div class="text-[11px] text-slate-500">${r.lab} • ${r.useDate} (${r.startTime} - ${r.endTime})</div>
+          <div class="text-[11px] text-slate-500">Usage Room: ${r.lab} • ${r.useDate} (${r.startTime} - ${r.endTime})</div>
           <div class="text-[11px] text-slate-600 pt-1 border-t border-slate-100">
-            ${(r.items || []).map(i => `• ${i.isUnlisted ? '<span class="text-amber-700 font-semibold">[Unlisted]</span> ' : ''}${i.name} (${i.requestedQty} ${i.unit})`).join('<br>')}
+            ${(r.items || []).map(i => {
+              const roomNote = (!i.isUnlisted && i.sourceLab && i.sourceLab !== r.lab) ? ` <span class="text-purple-700 font-semibold">[จาก ${i.sourceLab}]</span>` : '';
+              return `• ${i.isUnlisted ? '<span class="text-amber-700 font-semibold">[Unlisted]</span> ' : ''}${i.name}${roomNote} (${i.requestedQty} ${i.unit})`;
+            }).join('<br>')}
           </div>
         </div>
       `).join('');
