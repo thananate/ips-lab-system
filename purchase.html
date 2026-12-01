@@ -86,12 +86,30 @@
       <form id="purchaseForm" class="mt-4 space-y-3.5">
         <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
           <div>
-            <label class="block text-xs font-medium text-slate-600 mb-1">Equipment Name *</label>
-            <input type="text" id="prEqName" required placeholder="e.g., Beaker 250 ml" class="w-full px-3 py-2 rounded-xl border border-slate-200 text-xs" />
+            <label class="block text-xs font-medium text-slate-600 mb-1">Equipment / Item Name *</label>
+            <input type="text" id="prEqName" required placeholder="e.g., Beaker 250 ml / แก้วกระดาษ" class="w-full px-3 py-2 rounded-xl border border-slate-200 text-xs" />
           </div>
           <div>
-            <label class="block text-xs font-medium text-slate-600 mb-1">Laboratory / Room *</label>
+            <label class="block text-xs font-medium text-slate-600 mb-1">Destination Room / Lab *</label>
             <select id="prLab" required class="w-full px-3 py-2 rounded-xl border border-slate-200 text-xs bg-white"></select>
+          </div>
+          <div>
+            <label class="block text-xs font-medium text-slate-600 mb-1">Item Category (หมวดหมู่) *</label>
+            <select id="prCategory" class="w-full px-3 py-2 rounded-xl border border-slate-200 text-xs bg-white">
+              <option value="Consumable">Consumable (วัสดุสิ้นเปลือง / ใช้แล้วหมดไป)</option>
+              <option value="Laboratory Equipment">Laboratory Equipment (อุปกรณ์วิทยาศาสตร์)</option>
+              <option value="Chemical">Chemical / Reagent (สารเคมี)</option>
+              <option value="Glassware">Glassware (เครื่องแก้ว)</option>
+              <option value="Office Asset">Office / General Asset (อุปกรณ์สำนักงาน)</option>
+              <option value="ICT / Electronics">ICT / Electronics (คอมพิวเตอร์ / อิเล็กทรอนิกส์)</option>
+            </select>
+          </div>
+          <div>
+            <label class="block text-xs font-medium text-slate-600 mb-1">Stock Action on Receive *</label>
+            <select id="prStockMode" class="w-full px-3 py-2 rounded-xl border border-slate-200 text-xs bg-white">
+              <option value="auto_stock">Auto-Add to Room Inventory (เก็บเข้าสต็อกห้อง)</option>
+              <option value="direct_use">Direct Use / Fresh Item (ใช้แล้วหมดไปทันที ไม่เข้าคลัง)</option>
+            </select>
           </div>
           <div>
             <label class="block text-xs font-medium text-slate-600 mb-1">Quantity to Order *</label>
@@ -99,7 +117,7 @@
           </div>
           <div>
             <label class="block text-xs font-medium text-slate-600 mb-1">Unit *</label>
-            <input type="text" id="prUnit" required placeholder="pcs, boxes, sets" class="w-full px-3 py-2 rounded-xl border border-slate-200 text-xs" />
+            <input type="text" id="prUnit" required placeholder="pcs, boxes, sets, bottles" class="w-full px-3 py-2 rounded-xl border border-slate-200 text-xs" />
           </div>
           <div>
             <label class="block text-xs font-medium text-slate-600 mb-1">Estimated Cost (THB)</label>
@@ -137,7 +155,7 @@
         </div>
 
         <div class="bg-blue-50/70 border border-blue-100 rounded-xl p-3 text-[11px] text-blue-800">
-          <b>Note:</b> Purchase requests are tracked separately from active inventory. Stock balances will automatically increase once marked as <b>Received</b>.
+          <b>Smart Inventory Sync:</b> When marked as <b>Received</b>, if the item does not exist in the selected room yet, the system will automatically create it in <b>Inventory & Stock</b> so teachers can request it immediately.
         </div>
         <div class="flex justify-end gap-2 pt-3 border-t border-slate-100">
           <button type="button" onclick="closePurchaseModal()" class="px-4 py-2 rounded-xl text-xs text-slate-600 hover:bg-slate-100">Cancel</button>
@@ -314,7 +332,11 @@
             </td>
             <td class="p-3.5">
               <div class="font-bold text-slate-800">${pr.equipmentName}</div>
-              <span class="px-2 py-0.5 rounded bg-purple-100 text-purple-700 text-[10px] font-medium">${pr.lab}</span>
+              <div class="flex flex-wrap items-center gap-1 mt-0.5">
+                <span class="px-2 py-0.5 rounded bg-purple-100 text-purple-700 text-[10px] font-medium">${pr.lab}</span>
+                ${pr.category ? `<span class="px-2 py-0.5 rounded bg-slate-100 text-slate-600 text-[10px]">${pr.category}</span>` : ''}
+                ${pr.stockMode === 'direct_use' ? `<span class="px-2 py-0.5 rounded bg-amber-100 text-amber-800 text-[10px] font-medium">Direct Use</span>` : ''}
+              </div>
             </td>
             <td class="p-3.5 text-center font-bold text-indigo-700">${pr.qty} ${pr.unit}</td>
             <td class="p-3.5">
@@ -354,6 +376,7 @@
         if (eq) {
           document.getElementById('prEqName').value = eq.name;
           document.getElementById('prLab').value = eq.lab;
+          if (eq.category) document.getElementById('prCategory').value = eq.category;
           document.getElementById('prQty').value = Math.max(1, Number(eq.minStock) - Number(eq.available) + 5);
           document.getElementById('prUnit').value = eq.unit;
           document.getElementById('prSupplier').value = eq.supplier || '';
@@ -400,6 +423,8 @@
           id: prId,
           equipmentName: document.getElementById('prEqName').value.trim(),
           lab: document.getElementById('prLab').value,
+          category: document.getElementById('prCategory').value,
+          stockMode: document.getElementById('prStockMode').value,
           qty: Number(document.getElementById('prQty').value),
           unit: document.getElementById('prUnit').value.trim(),
           price: Number(document.getElementById('prPrice').value || 0),
@@ -591,15 +616,40 @@
 
       if (newStatus === 'Received' && pr.status !== 'Received') {
         updates.receivedDate = today;
-        const eq = window.IPS.equipments.find(e =>
-          e.name.toLowerCase() === pr.equipmentName.toLowerCase() && e.lab === pr.lab
-        );
-        if (eq) {
-          await db.collection('equipments').doc(eq.id).update({
-            total: Number(eq.total) + Number(pr.qty),
-            available: Number(eq.available) + Number(pr.qty)
-          });
-          await addStockMovement(eq.equipmentId, eq.name, eq.lab, 'Stock In', Number(pr.qty), `Received from Purchase Order ${pr.id}`);
+
+        // If stockMode is NOT direct_use, automatically add or update in equipments inventory
+        if (pr.stockMode !== 'direct_use') {
+          const eq = window.IPS.equipments.find(e =>
+            e.name.trim().toLowerCase() === pr.equipmentName.trim().toLowerCase() && e.lab === pr.lab
+          );
+
+          if (eq) {
+            await db.collection('equipments').doc(eq.id).update({
+              total: Number(eq.total || 0) + Number(pr.qty || 0),
+              available: Number(eq.available || 0) + Number(pr.qty || 0),
+              status: 'Active'
+            });
+            await addStockMovement(eq.equipmentId || '', eq.name, eq.lab, 'Stock In', Number(pr.qty), `Received from Purchase Order ${pr.id}`);
+          } else {
+            const newSku = 'EQ-' + String((window.IPS.equipments || []).length + 1).padStart(4, '0');
+            await db.collection('equipments').add({
+              equipmentId: newSku,
+              name: pr.equipmentName.trim(),
+              lab: pr.lab,
+              category: pr.category || 'Consumable',
+              total: Number(pr.qty || 0),
+              available: Number(pr.qty || 0),
+              reserved: 0,
+              damaged: 0,
+              inRepair: 0,
+              minStock: 1,
+              unit: pr.unit || 'pcs',
+              supplier: pr.supplier || '',
+              status: 'Active',
+              createdAt: today
+            });
+            await addStockMovement(newSku, pr.equipmentName.trim(), pr.lab, 'New Stock Created', Number(pr.qty), `Auto-created from Purchase Order ${pr.id}`);
+          }
         }
       }
 
@@ -617,17 +667,20 @@
         });
       }
 
-      Swal.fire('Status Updated', `${pr.id} is now ${newStatus}.`, 'success');
+      const extraMsg = (newStatus === 'Received' && pr.stockMode !== 'direct_use')
+        ? ` Stock in ${pr.lab} has been updated automatically.`
+        : '';
+      Swal.fire('Status Updated', `${pr.id} is now ${newStatus}.${extraMsg}`, 'success');
     }
 
     function exportPurchaseCSV() {
       const allowedLabs = getUserAllowedLabs(window.IPS.user);
       const today = new Date().toISOString().slice(0, 10);
-      const headers = ['PR ID', 'Request Date', 'Equipment', 'Lab / Room', 'Qty', 'Unit', 'Est. Cost (THB)', 'Supplier', 'Reason', 'Status', 'Received Date', 'Requested By'];
+      const headers = ['PR ID', 'Request Date', 'Equipment', 'Category', 'Lab / Room', 'Qty', 'Unit', 'Est. Cost (THB)', 'Supplier', 'Reason', 'Status', 'Received Date', 'Requested By'];
       const rows = (window.IPS.purchases || [])
         .filter(p => allowedLabs.includes(p.lab))
         .map(p => [
-          p.id, p.requestDate, p.equipmentName, p.lab, p.qty, p.unit, p.price || 0, p.supplier || '', p.reason || '', p.status, p.receivedDate || '-', p.requestedBy || ''
+          p.id, p.requestDate, p.equipmentName, p.category || '-', p.lab, p.qty, p.unit, p.price || 0, p.supplier || '', p.reason || '', p.status, p.receivedDate || '-', p.requestedBy || ''
         ]);
       exportDataToCSV(`IPS_Procurement_${today}.csv`, headers, rows);
     }
