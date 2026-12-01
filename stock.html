@@ -33,7 +33,12 @@
           <select id="typeFilter" onchange="renderStockTable()" class="px-3.5 py-2 rounded-xl border border-slate-200 bg-white text-xs font-medium">
             <option value="All">All Categories</option>
           </select>
-          <input type="text" id="searchInput" onkeyup="renderStockTable()" placeholder="Search ID, Serial No., Name, Room..." class="px-3.5 py-2 rounded-xl border border-slate-200 bg-white text-xs w-64" />
+          <select id="statusFilter" onchange="renderStockTable()" class="px-3.5 py-2 rounded-xl border border-slate-200 bg-white text-xs font-medium">
+            <option value="Active">Active Items Only</option>
+            <option value="Inactive">Archived / Inactive</option>
+            <option value="All">All Statuses</option>
+          </select>
+          <input type="text" id="searchInput" onkeyup="renderStockTable()" placeholder="Search ID, Serial No., Name, Room..." class="px-3.5 py-2 rounded-xl border border-slate-200 bg-white text-xs w-56" />
         </div>
 
         <div class="flex flex-wrap items-center gap-2">
@@ -308,6 +313,7 @@
 
     initIPSPage({
       activePage: 'stock',
+      menuId: 'stock',
       title: 'Asset & Stock Management',
       subtitle: 'School-wide asset registry, room transfers, physical stock audits, A-12 QR labels, and history',
       allowedRoles: ['Teacher', 'Staff', 'Office Staff', 'Lab Staff', 'Admin', 'Super Admin'],
@@ -351,7 +357,6 @@
       return (clean.slice(0, 3) || 'AST').padEnd(3, 'X');
     }
 
-    // Extract at least 4-char room code (e.g., "Room 4102" -> "4102", "Artroom" -> "ARTR", "ICT" -> "ICT1")
     function getRoomSuffixCode(roomName) {
       const raw = String(roomName || 'ROOM').trim();
       const digits = raw.match(/\d{4,}/);
@@ -361,7 +366,6 @@
       return clean.padEnd(4, '0');
     }
 
-    // Extract permanent core ID (e.g. "FUR-001-4102" -> "FUR-001")
     function getCoreAssetId(fullCode) {
       const parts = String(fullCode || '').trim().split('-');
       if (parts.length >= 2 && /^\d+$/.test(parts[1])) {
@@ -370,7 +374,6 @@
       return String(fullCode || '').trim();
     }
 
-    // Generate Global Running Number by Category + Trailing Room Code (e.g. FUR-001-4102)
     function generateGlobalCategoryAssetCode(categoryName, roomName) {
       const catPrefix = getCategoryPrefix(categoryName);
       const roomCode = getRoomSuffixCode(roomName);
@@ -421,7 +424,6 @@
       if (!isEditing) {
         document.getElementById('eqCode').value = generateGlobalCategoryAssetCode(selectedCat, selectedRoom);
       } else {
-        // Keep core number if editing, update trailing room suffix
         const currentCode = document.getElementById('eqCode').value;
         const core = getCoreAssetId(currentCode);
         if (core.includes('-')) {
@@ -515,6 +517,125 @@
       await db.collection('asset_categories').doc(catId).delete();
     }
 
+    // ==================== SAFE DELETE / ARCHIVE PROTECTION ====================
+    async function handleSafeDeleteItem(eqId) {
+      if (!canManageStock()) {
+        return Swal.fire('Permission Denied', 'You do not have permission to delete inventory items.', 'warning');
+      }
+
+      const eq = (window.IPS.equipments || []).find(e => e.id === eqId);
+      if (!eq) return;
+
+      const reservedQty = Number(eq.reserved || 0);
+      const inRepairQty = Number(eq.inRepair || 0);
+
+      // Check active/pending requisitions linked to this item
+      const activeRequests = (window.IPS.requests || []).filter(r =>
+        ['Pending', 'Approved', 'Partial', 'Return Pending'].includes(r.status) &&
+        Array.isArray(r.items) &&
+        r.items.some(it => it.eqDocId === eq.id)
+      );
+
+      // Layer 1: Safety Lock against active loans, repairs, or pending requests
+      if (reservedQty > 0 || inRepairQty > 0 || activeRequests.length > 0) {
+        const reqCodes = activeRequests.map(r => r.requestCode || r.id).join(', ');
+        return Swal.fire({
+          icon: 'error',
+          title: 'Cannot Delete Active Item (ป้องกันสต็อกค้าง)',
+          html: `
+            <div class="text-left text-xs space-y-2">
+              <p>อุปกรณ์ <b>"${eq.name}"</b> (${eq.equipmentId || ''}) ยังมีรายการค้างอยู่ในระบบ จึงไม่สามารถลบได้:</p>
+              <ul class="list-disc pl-5 space-y-1 text-rose-700 font-medium">
+                ${reservedQty > 0 ? `<li>กำลังถูกยืม / จองใช้งาน (Reserved): <b>${reservedQty} ${eq.unit || 'pcs'}</b></li>` : ''}
+                ${inRepairQty > 0 ? `<li>กำลังส่งซ่อม (In Repair): <b>${inRepairQty} ${eq.unit || 'pcs'}</b></li>` : ''}
+                ${activeRequests.length > 0 ? `<li>มีใบขอเบิกที่ยังไม่ปิดงาน: <b>${reqCodes}</b></li>` : ''}
+              </ul>
+              <p class="text-slate-500 pt-1">กรุณารับคืนอุปกรณ์ หรือปิดงานซ่อมให้เรียบร้อยก่อนทำการลบหรือจัดเก็บครับ</p>
+            </div>
+          `,
+          confirmButtonColor: '#4f46e5'
+        });
+      }
+
+      // Layer 2: Offer Safe Archive vs Permanent Hard Delete
+      const isAlreadyArchived = eq.status === 'Inactive';
+      const choice = await Swal.fire({
+        icon: 'warning',
+        title: `Manage Removal: ${eq.name}`,
+        html: `
+          <div class="text-left text-xs space-y-2.5">
+            <div class="p-2.5 rounded-xl bg-slate-100 border border-slate-200">
+              <b>ID:</b> ${eq.equipmentId || '-'} | <b>Room:</b> ${eq.lab} | <b>Stock:</b> ${eq.total || 0} ${eq.unit || 'pcs'}
+            </div>
+            <p class="text-slate-600">เลือกรูปแบบการนำรายการนี้ออกจากคลัง:</p>
+            <div class="p-2.5 rounded-xl bg-amber-50 border border-amber-200 text-amber-900">
+              <b>1. Archive (แนะนำสำหรับของเก่า/เลิกใช้):</b> ซ่อนจากหน้าขอเบิก แต่ยังเก็บประวัติการเบิก-ซ่อมย้อนหลังไว้ครบถ้วน
+            </div>
+            <div class="p-2.5 rounded-xl bg-rose-50 border border-rose-200 text-rose-900">
+              <b>2. Permanent Delete (สำหรับคีย์ชื่อผิด/สร้างซ้ำ):</b> ลบข้อมูลออกจากฐานข้อมูลถาวร (กู้คืนไม่ได้)
+            </div>
+          </div>
+        `,
+        showDenyButton: true,
+        showCancelButton: true,
+        confirmButtonText: isAlreadyArchived ? 'Restore to Active' : 'Archive (ซ่อนรายการ)',
+        denyButtonText: 'Permanent Delete (ลบถาวร)',
+        confirmButtonColor: '#d97706',
+        denyButtonColor: '#e11d48'
+      });
+
+      if (choice.isConfirmed) {
+        const nextStatus = isAlreadyArchived ? 'Active' : 'Inactive';
+        await db.collection('equipments').doc(eq.id).update({ status: nextStatus });
+        await addStockMovement(
+          eq.equipmentId || '',
+          eq.name,
+          eq.lab,
+          nextStatus === 'Inactive' ? 'Archived' : 'Restored',
+          0,
+          `Status changed to ${nextStatus}`
+        );
+        Swal.fire(
+          nextStatus === 'Inactive' ? 'Archived' : 'Restored',
+          `${eq.name} is now ${nextStatus}.`,
+          'success'
+        );
+      } else if (choice.isDenied) {
+        // Layer 3: Type DELETE confirmation for Permanent Delete
+        const confirmHard = await Swal.fire({
+          icon: 'warning',
+          title: 'Confirm Permanent Delete',
+          html: `<div class="text-xs text-slate-600">พิมพ์คำว่า <b class="text-rose-600 font-mono">DELETE</b> เพื่อยืนยันการลบ <b>"${eq.name}"</b> ออกจากห้อง <b>${eq.lab}</b> ถาวร</div>`,
+          input: 'text',
+          inputPlaceholder: 'Type DELETE here...',
+          showCancelButton: true,
+          confirmButtonColor: '#e11d48',
+          confirmButtonText: 'Confirm Delete',
+          preConfirm: (val) => {
+            if (String(val || '').trim().toUpperCase() !== 'DELETE') {
+              Swal.showValidationMessage('กรุณาพิมพ์คำว่า DELETE ให้ถูกต้อง');
+              return false;
+            }
+            return true;
+          }
+        });
+
+        if (!confirmHard.isConfirmed) return;
+
+        await db.collection('equipments').doc(eq.id).delete();
+        selectedEqIds.delete(eq.id);
+        await addStockMovement(
+          eq.equipmentId || '',
+          eq.name,
+          eq.lab,
+          'Item Deleted',
+          -Number(eq.total || 0),
+          `Permanently deleted item from ${eq.lab} (Previous total: ${eq.total || 0} ${eq.unit || 'pcs'})`
+        );
+        Swal.fire('Deleted', `"${eq.name}" has been permanently deleted and logged.`, 'success');
+      }
+    }
+
     // ==================== TRANSFER MODAL & TRANSACTION LOGIC ====================
     function openTransferModal(eqId) {
       if (!canManageStock()) {
@@ -569,14 +690,14 @@
         `;
       } else {
         const existingTarget = (window.IPS.equipments || []).find(
-          x => x.lab === destRoom && x.name.toLowerCase() === eq.name.toLowerCase() && (x.type || '') === (eq.type || '')
+          x => x.lab === destRoom && x.name.toLowerCase() === eq.name.toLowerCase() && (x.type || x.category || '') === (eq.type || eq.category || '')
         );
         if (existingTarget) {
           previewBox.innerHTML = `
             <div><b>Partial Stock Split:</b> Deducting ${qty} from <b>${eq.lab}</b> and merging into existing stock in <b>${destRoom}</b> (<span class="font-mono font-bold">${existingTarget.equipmentId}</span>).</div>
           `;
         } else {
-          const nextCode = generateGlobalCategoryAssetCode(eq.type || 'Equipment', destRoom);
+          const nextCode = generateGlobalCategoryAssetCode(eq.type || eq.category || 'Equipment', destRoom);
           previewBox.innerHTML = `
             <div><b>Partial Stock Split:</b> Deducting ${qty} from <b>${eq.lab}</b> (keeps <span class="font-mono">${eq.equipmentId}</span>) and creating new record in <b>${destRoom}</b> with ID <span class="font-mono font-bold text-indigo-700">${nextCode}</span>.</div>
           `;
@@ -605,7 +726,6 @@
 
       try {
         if (isFullMove) {
-          // Move entire asset record to new room, keeping core ID (e.g. FUR-001-4101 -> FUR-001-4102)
           const oldCode = eq.equipmentId || '';
           const newCode = coreId.includes('-') ? `${coreId}-${destSuffix}` : oldCode;
           const oldLab = eq.lab;
@@ -636,13 +756,12 @@
           closeModal('transferModal');
           Swal.fire('Transferred', `${eq.name} moved to ${destRoom} (${newCode}).`, 'success');
         } else {
-          // Split stock between source room and destination room atomically
           const existingTarget = (window.IPS.equipments || []).find(
-            x => x.lab === destRoom && x.name.toLowerCase() === eq.name.toLowerCase() && (x.type || '') === (eq.type || '')
+            x => x.lab === destRoom && x.name.toLowerCase() === eq.name.toLowerCase() && (x.type || x.category || '') === (eq.type || eq.category || '')
           );
           const newCodeForTarget = existingTarget
             ? existingTarget.equipmentId
-            : generateGlobalCategoryAssetCode(eq.type || 'Equipment', destRoom);
+            : generateGlobalCategoryAssetCode(eq.type || eq.category || 'Equipment', destRoom);
 
           await db.runTransaction(async (tx) => {
             const srcRef = db.collection('equipments').doc(eq.id);
@@ -677,7 +796,7 @@
                 location: destLocation || '',
                 formula: eq.formula || '',
                 serialNumber: eq.serialNumber || '',
-                type: eq.type || 'Equipment',
+                type: eq.type || eq.category || 'Equipment',
                 unit: eq.unit || 'pcs',
                 total: qty,
                 available: qty,
@@ -806,14 +925,18 @@
       const allowedLabs = getUserAllowedLabs(window.IPS.user);
       const labF = document.getElementById('labFilter').value || 'All';
       const typeF = document.getElementById('typeFilter').value || 'All';
+      const statusF = document.getElementById('statusFilter').value || 'Active';
       const q = String(document.getElementById('searchInput').value || '').toLowerCase();
 
       return (window.IPS.equipments || []).filter(eq => {
         if (!allowedLabs.includes(eq.lab)) return false;
+        const eqStatus = eq.status || 'Active';
+        if (statusF !== 'All' && eqStatus !== statusF) return false;
         if (labF !== 'All' && eq.lab !== labF) return false;
-        if (typeF !== 'All' && (eq.type || 'Equipment') !== typeF) return false;
+        const eqCat = eq.type || eq.category || 'Equipment';
+        if (typeF !== 'All' && eqCat !== typeF) return false;
         if (q) {
-          const hay = `${eq.equipmentId || ''} ${eq.serialNumber || ''} ${eq.name || ''} ${eq.formula || ''} ${eq.lab || ''} ${eq.location || ''} ${eq.type || ''}`.toLowerCase();
+          const hay = `${eq.equipmentId || ''} ${eq.serialNumber || ''} ${eq.name || ''} ${eq.formula || ''} ${eq.lab || ''} ${eq.location || ''} ${eqCat}`.toLowerCase();
           if (!hay.includes(q)) return false;
         }
         return true;
@@ -828,7 +951,7 @@
       const totalAvail = list.reduce((s, e) => s + Number(e.available || 0), 0);
       const totalDamaged = list.reduce((s, e) => s + Number(e.damaged || 0), 0);
       const totalInRepair = list.reduce((s, e) => s + Number(e.inRepair || 0), 0);
-      const lowStockCount = list.filter(e => Number(e.available || 0) <= Number(e.minStock || 0)).length;
+      const lowStockCount = list.filter(e => (e.status || 'Active') === 'Active' && Number(e.available || 0) <= Number(e.minStock || 0)).length;
 
       document.getElementById('stockSummaryCards').innerHTML = `
         <div class="glass-card rounded-2xl p-3.5">
@@ -860,12 +983,14 @@
       }
 
       tbody.innerHTML = list.map(eq => {
-        const isLow = Number(eq.available || 0) <= Number(eq.minStock || 0);
+        const isArchived = (eq.status || 'Active') === 'Inactive';
+        const isLow = !isArchived && Number(eq.available || 0) <= Number(eq.minStock || 0);
         const repairCount = (window.IPS.repairs || []).filter(r => r.eqDocId === eq.id || r.equipmentName === eq.name).length;
         const hasSafety = Boolean(eq.hazardNote || eq.safetyFileData || eq.safetyLink);
+        const displayCat = eq.type || eq.category || 'Equipment';
 
         return `
-          <tr class="hover:bg-slate-50/70 ${isLow ? 'bg-rose-50/30' : ''}">
+          <tr class="hover:bg-slate-50/70 ${isArchived ? 'opacity-60 bg-slate-100/60' : (isLow ? 'bg-rose-50/30' : '')}">
             <td class="p-3.5">
               <input type="checkbox" ${selectedEqIds.has(eq.id) ? 'checked' : ''} onchange="toggleSelectOne('${eq.id}', this.checked)" />
             </td>
@@ -873,6 +998,7 @@
               <div class="flex items-center gap-1.5">
                 <span class="font-mono text-[11px] font-bold text-indigo-600">${eq.equipmentId || eq.id.slice(0, 6)}</span>
                 ${hasSafety ? `<button type="button" onclick="viewItemSafety('${eq.id}')" class="px-1.5 py-0.2 rounded bg-amber-100 text-amber-800 hover:bg-amber-200 text-[9px] font-bold">ℹ️ Info</button>` : ''}
+                ${isArchived ? `<span class="px-1.5 py-0.2 rounded bg-slate-200 text-slate-700 text-[9px] font-bold">ARCHIVED</span>` : ''}
               </div>
               <div class="font-bold text-slate-800">${eq.name} ${eq.formula ? `<span class="text-blue-600 font-mono text-[11px]">(${eq.formula})</span>` : ''}</div>
               ${eq.serialNumber ? `<div class="text-[10px] font-mono text-slate-500">S/N: ${eq.serialNumber}</div>` : ''}
@@ -883,7 +1009,7 @@
                 <span class="px-2 py-0.5 rounded bg-purple-100 text-purple-700 text-[10px] font-medium">${eq.lab}</span>
                 ${eq.location ? `<span class="px-2 py-0.5 rounded bg-slate-100 text-slate-700 text-[10px] font-medium">📍 ${eq.location}</span>` : ''}
               </div>
-              <div class="text-[10px] text-slate-400 mt-0.5">${eq.type || 'Equipment'} • ${eq.unit || 'pcs'}</div>
+              <div class="text-[10px] text-slate-400 mt-0.5">${displayCat} • ${eq.unit || 'pcs'}</div>
             </td>
             <td class="p-3.5 text-center font-bold text-slate-700">${eq.total || 0}</td>
             <td class="p-3.5 text-center font-bold ${isLow ? 'text-rose-600' : 'text-emerald-600'}">${eq.available || 0}</td>
@@ -899,7 +1025,7 @@
               </td>
             ` : ''}
             <td class="p-3.5 text-right space-x-1 whitespace-nowrap">
-              ${manageOk ? `
+              ${manageOk && !isArchived ? `
                 <button type="button" onclick="openTransferModal('${eq.id}')" class="px-2 py-1 rounded-lg bg-purple-50 text-purple-700 hover:bg-purple-100 text-[11px] font-semibold" title="Transfer to another room">
                   Transfer
                 </button>
@@ -912,6 +1038,9 @@
               </button>
               ${manageOk ? `
                 <button type="button" onclick="openEquipmentModal('${eq.id}')" class="px-2 py-1 rounded-lg bg-blue-50 text-blue-700 hover:bg-blue-100 text-[11px] font-medium">Edit</button>
+                <button type="button" onclick="handleSafeDeleteItem('${eq.id}')" class="px-2 py-1 rounded-lg bg-rose-50 text-rose-600 hover:bg-rose-100 text-[11px] font-semibold" title="Archive or safely delete item">
+                  Del
+                </button>
               ` : ''}
             </td>
           </tr>
@@ -987,7 +1116,6 @@
       const labelsHtml = items.map(eq => {
         const fullCode = eq.equipmentId || eq.id.slice(0, 8).toUpperCase();
         const permanentCoreCode = getCoreAssetId(fullCode);
-        // Embed Firestore Doc ID in QR so scanning still works even after room transfers
         const qrData = encodeURIComponent(`IPS|${eq.id}|${permanentCoreCode}|${eq.name}`);
         const qrUrl = `https://api.qrserver.com/v1/create-qr-code/?size=120x120&data=${qrData}`;
         return `
@@ -1063,7 +1191,6 @@
       const repairs = (window.IPS.repairs || []).filter(r => r.eqDocId === eq.id || (r.equipmentName === eq.name && r.lab === eq.lab));
       const totalRepairCost = repairs.reduce((s, r) => s + Number(r.cost || 0), 0);
 
-      // Match movements by either exact lab/name OR core permanent asset ID across transfers
       const moves = (window.IPS.movements || []).filter(m =>
         (coreId && String(m.equipmentId || '').startsWith(coreId)) ||
         (m.equipmentName === eq.name && m.lab === eq.lab)
@@ -1133,9 +1260,10 @@
         const eq = (window.IPS.equipments || []).find(e => e.id === eqId);
         if (eq) {
           document.getElementById('eqModalTitle').innerText = 'Edit Asset / Equipment / Chemical';
-          document.getElementById('eqType').value = eq.type || 'Equipment';
+          const catVal = eq.type || eq.category || 'Equipment';
+          document.getElementById('eqType').value = catVal;
           document.getElementById('eqLab').value = eq.lab;
-          document.getElementById('eqCode').value = eq.equipmentId || generateGlobalCategoryAssetCode(eq.type || 'Equipment', eq.lab);
+          document.getElementById('eqCode').value = eq.equipmentId || generateGlobalCategoryAssetCode(catVal, eq.lab);
           document.getElementById('eqName').value = eq.name || '';
           document.getElementById('eqLocation').value = eq.location || '';
           document.getElementById('eqFormula').value = eq.formula || '';
@@ -1221,9 +1349,9 @@
 
     function exportStockCSV() {
       const today = new Date().toISOString().slice(0, 10);
-      const headers = ['Asset ID', 'Core ID', 'Name', 'Formula/Model', 'Serial Number', 'Room', 'Storage Location', 'Category', 'Unit', 'Total', 'Available', 'Reserved', 'Damaged', 'In Repair', 'Min Stock', 'Expiry Date', 'Supplier', 'Note'];
+      const headers = ['Asset ID', 'Core ID', 'Name', 'Formula/Model', 'Serial Number', 'Room', 'Storage Location', 'Category', 'Status', 'Unit', 'Total', 'Available', 'Reserved', 'Damaged', 'In Repair', 'Min Stock', 'Expiry Date', 'Supplier', 'Note'];
       const rows = getFilteredEquipments().map(e => [
-        e.equipmentId || '', getCoreAssetId(e.equipmentId || ''), e.name, e.formula || '', e.serialNumber || '', e.lab, e.location || '', e.type || 'Equipment', e.unit || 'pcs',
+        e.equipmentId || '', getCoreAssetId(e.equipmentId || ''), e.name, e.formula || '', e.serialNumber || '', e.lab, e.location || '', e.type || e.category || 'Equipment', e.status || 'Active', e.unit || 'pcs',
         e.total || 0, e.available || 0, e.reserved || 0, e.damaged || 0, e.inRepair || 0,
         e.minStock || 0, e.expiryDate || '', e.supplier || '', e.hazardNote || ''
       ]);
