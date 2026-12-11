@@ -1,5 +1,5 @@
 // =========================================================================
-// IPS ASSET SYSTEM - SHARED FIREBASE CORE & GRANULAR MENU GUARD (V3.3)
+// IPS ASSET SYSTEM - SHARED FIREBASE CORE & GRANULAR MENU GUARD (V3.3 EN)
 // =========================================================================
 const firebaseConfig = {
   apiKey: "AIzaSyCRotp0yrhYGc8zctl1Yo7Fknxz0AJnEZU",
@@ -35,9 +35,9 @@ const IPS_MENU_ITEMS = [
     label: 'Repair & Damaged',
     icon: 'wrench',
     children: [
-      { id: 'repair-queue', tab: 'repair', href: 'repair.html?tab=repair', label: '1. ของเสีย รอซ่อม' },
-      { id: 'pending-writeoff', tab: 'pending-writeoff', href: 'repair.html?tab=pending-writeoff', label: '2. รอจำหน่าย (รออนุมัติ)' },
-      { id: 'disposed', tab: 'disposed', href: 'repair.html?tab=disposed', label: '3. จำหน่ายแล้ว (Archive)' }
+      { id: 'repair-queue', tab: 'repair', href: 'repair.html?tab=repair', label: '1. Repair Queue' },
+      { id: 'pending-writeoff', tab: 'pending-writeoff', href: 'repair.html?tab=pending-writeoff', label: '2. Pending Write-off' },
+      { id: 'disposed', tab: 'disposed', href: 'repair.html?tab=disposed', label: '3. Disposed Archive' }
     ]
   },
   { id: 'ma', href: 'ma.html', label: 'MA & PM Schedule', icon: 'shield-check' },
@@ -76,7 +76,6 @@ function getUserAllowedMenus(user) {
   }
   if (Array.isArray(user.allowedMenus)) {
     const menus = [...user.allowedMenus];
-    // Backward compatibility: if user already had 'repair' before 'ma' was split out, grant 'ma' by default
     if (menus.includes('repair') && !menus.includes('ma') && ['Lab Staff', 'Admin'].includes(user.role)) {
       menus.push('ma');
     }
@@ -105,7 +104,6 @@ function getUserAllowedLabs(user) {
   const allNames = allDocs.length > 0 ? allDocs.map(l => l.name) : [...DEFAULT_LABS];
   if (!user) return [];
 
-  // Super Admin always sees every room including Restricted/Secret rooms
   if (user.role === 'Super Admin') {
     return allNames;
   }
@@ -298,11 +296,11 @@ function getSidebarCounts() {
   const equipments = (window.IPS.equipments || []).filter(e => allowedLabs.includes(e.lab));
   const maList = (window.IPS.maSchedules || []).filter(m => !m.lab || allowedLabs.includes(m.lab));
 
-  const activeRepairCount = repairs.filter(r => !['Completed', 'Cancelled', 'Sent to Write-off', 'Disposed'].includes(r.status)).length;
+  const activeRepairCount = repairs.filter(r => !['Completed', 'Cancelled', 'Sent to Write-off', 'Pending Write-off', 'Disposed', 'Unrepairable'].includes(r.status)).length;
   const pendingWriteOffCount = equipments.filter(e => e.status === 'Pending Write-off').length +
     repairs.filter(r => r.status === 'Pending Write-off').length;
   const dueMaCount = maList.filter(m => {
-    const days = getDaysRemaining(m.nextDueDate || m.expiryDate);
+    const days = getDaysRemaining(m.endDate || m.nextDueDate || m.expiryDate);
     return days !== null && days <= 90;
   }).length;
 
@@ -326,7 +324,6 @@ function renderSharedLayout(activePage, pageTitle, pageSubtitle) {
 
   let orderedMenuDefs = [...IPS_MENU_ITEMS];
 
-  // Keep Lab Staff preferred ordering when using default Lab Staff menu set
   if (role === 'Lab Staff' && !Array.isArray(user.allowedMenus)) {
     const labOrder = ['stock', 'purchase', 'approve', 'repair', 'ma', 'index'];
     orderedMenuDefs = labOrder.map(id => IPS_MENU_ITEMS.find(m => m.id === id)).filter(Boolean);
@@ -337,7 +334,6 @@ function renderSharedLayout(activePage, pageTitle, pageSubtitle) {
     .map(m => {
       const isParentActive = m.id === activePage;
 
-      // Render Tree Menu if item has children (Repair & Damaged)
       if (Array.isArray(m.children) && m.children.length > 0) {
         const treeId = `tree_${m.id}`;
         const totalBadge = counts.activeRepairCount + counts.pendingWriteOffCount;
@@ -378,7 +374,6 @@ function renderSharedLayout(activePage, pageTitle, pageSubtitle) {
         `;
       }
 
-      // Standard single menu item (including separated MA & PM Schedule)
       const maBadge = (m.id === 'ma' && counts.dueMaCount > 0)
         ? `<span class="ml-auto px-1.5 py-0.2 rounded-full text-[10px] font-bold ${isParentActive ? 'bg-white/25 text-white' : 'bg-rose-100 text-rose-700'}">${counts.dueMaCount}</span>`
         : '';
@@ -492,7 +487,6 @@ function initIPSPage({ activePage, title, subtitle, allowedRoles = null, require
       await db.collection('user').doc(firebaseUser.uid).set(profile);
     }
 
-    // Check granular menu access first; fallback to allowedRoles only if activePage isn't a registered menu
     const isMenuTracked = IPS_MENU_ITEMS.some(m => m.id === activePage);
     const hasAccess = isMenuTracked
       ? canAccessMenu(profile, activePage)
