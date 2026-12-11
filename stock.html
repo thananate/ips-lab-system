@@ -8,6 +8,9 @@
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
   <script src="https://cdn.jsdelivr.net/npm/sweetalert2@11"></script>
   <script src="https://unpkg.com/lucide@latest"></script>
+  <!-- Mobile Barcode Scanner & OCR Text Reader -->
+  <script src="https://unpkg.com/html5-qrcode@2.3.8/html5-qrcode.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js"></script>
   <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
   <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-auth-compat.js"></script>
   <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore-compat.js"></script>
@@ -35,7 +38,9 @@
           </select>
           <select id="statusFilter" onchange="renderStockTable()" class="px-3.5 py-2 rounded-xl border border-slate-200 bg-white text-xs font-medium">
             <option value="Active">Active Items Only</option>
+            <option value="Pending Write-off">Pending Write-off</option>
             <option value="Inactive">Archived / Inactive</option>
+            <option value="Disposed">Disposed (Archived)</option>
             <option value="All">All Statuses</option>
           </select>
           <input type="text" id="searchInput" onkeyup="renderStockTable()" placeholder="Search ID, Serial No., Product Code, Name, Room..." class="px-3.5 py-2 rounded-xl border border-slate-200 bg-white text-xs w-64" />
@@ -122,7 +127,7 @@
           </div>
           <div>
             <label class="block text-xs font-medium text-slate-600 mb-1">Asset / Item Name *</label>
-            <input type="text" id="eqName" required placeholder="e.g., Teacher Desk, Compound Microscope" class="w-full px-3 py-2 rounded-xl border border-slate-200 text-xs" />
+            <input type="text" id="eqName" required placeholder="e.g., iPad Air, Teacher Desk, Microscope" class="w-full px-3 py-2 rounded-xl border border-slate-200 text-xs" />
           </div>
           <div>
             <label class="block text-xs font-medium text-slate-600 mb-1">Storage Location / Spot (Optional)</label>
@@ -137,16 +142,12 @@
             <input type="number" id="eqTotal" min="0" required class="w-full px-3 py-2 rounded-xl border border-slate-200 text-xs" />
           </div>
           <div>
-            <label class="block text-xs font-medium text-slate-600 mb-1">Minimum Stock Alert *</label>
+            <label class="block text-xs font-medium text-slate-600 mb-1">Minimum Stock Alert (Group Total) *</label>
             <input type="number" id="eqMinStock" min="0" value="1" required class="w-full px-3 py-2 rounded-xl border border-slate-200 text-xs" />
           </div>
           <div>
             <label class="block text-xs font-medium text-slate-600 mb-1">Chemical Formula / Model No. (Optional)</label>
             <input type="text" id="eqFormula" placeholder="e.g., H2SO4, Dell OptiPlex 7090" class="w-full px-3 py-2 rounded-xl border border-slate-200 text-xs" />
-          </div>
-          <div>
-            <label class="block text-xs font-medium text-slate-600 mb-1">Serial Number /CAS Number (Optional)</label>
-            <input type="text" id="eqSerial" placeholder="e.g., SN-987654321" class="w-full px-3 py-2 rounded-xl border border-slate-200 text-xs font-mono" />
           </div>
           <div>
             <label class="block text-xs font-medium text-slate-600 mb-1">Supplier / Brand</label>
@@ -156,10 +157,36 @@
             <label class="block text-xs font-medium text-slate-600 mb-1">Product Number / Product Code (Optional)</label>
             <input type="text" id="eqProductCode" placeholder="e.g., PN-12345, CAT-001" class="w-full px-3 py-2 rounded-xl border border-slate-200 text-xs font-mono" />
           </div>
-          <div>
+          <div class="sm:col-span-2">
             <label class="block text-xs font-medium text-slate-600 mb-1">Expiry Date / Warranty End (Optional)</label>
             <input type="date" id="eqExpiry" class="w-full px-3 py-2 rounded-xl border border-slate-200 text-xs" />
           </div>
+        </div>
+
+        <!-- METHOD B: INDIVIDUAL SERIAL NUMBERS & MOBILE BARCODE / OCR CAPTURE -->
+        <div class="p-3.5 rounded-xl bg-indigo-50/70 border border-indigo-200 space-y-2.5">
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <div class="text-xs font-bold text-indigo-900 flex items-center gap-1.5">
+              <i data-lucide="barcode" class="w-4 h-4 text-indigo-600"></i> Serial Numbers / CAS Number (Method B — Per-Unit Tracking)
+            </div>
+            <div class="flex items-center gap-1.5">
+              <button type="button" onclick="openMobileSerialScanner('eqModal')" class="px-2.5 py-1 rounded-lg bg-indigo-600 text-white text-[11px] font-semibold hover:bg-indigo-700 flex items-center gap-1 shadow-sm">
+                <i data-lucide="scan-line" class="w-3.5 h-3.5"></i> Scan Barcode
+              </button>
+              <label class="px-2.5 py-1 rounded-lg bg-white border border-indigo-300 text-indigo-800 text-[11px] font-semibold hover:bg-indigo-50 flex items-center gap-1 cursor-pointer shadow-sm">
+                <i data-lucide="camera" class="w-3.5 h-3.5"></i> Read Photo (OCR)
+                <input type="file" accept="image/*" capture="environment" onchange="handleSerialPhotoOCR(this, 'eqModal')" class="hidden" />
+              </label>
+            </div>
+          </div>
+
+          <div class="flex gap-2">
+            <input type="text" id="eqSingleSerialInput" onkeydown="if(event.key==='Enter'){event.preventDefault();addSerialTagToModal();}" placeholder="Type or scan Serial No. (e.g. saaaaaa) and press Add..." class="flex-1 px-3 py-1.5 rounded-lg border border-indigo-200 bg-white text-xs font-mono" />
+            <button type="button" onclick="addSerialTagToModal()" class="px-3.5 py-1.5 rounded-lg bg-slate-800 text-white text-xs font-semibold hover:bg-slate-900">+ Add S/N</button>
+          </div>
+
+          <div id="eqSerialTagsContainer" class="flex flex-wrap gap-1.5 min-h-[28px] p-2 rounded-lg bg-white/80 border border-indigo-100"></div>
+          <p class="text-[10px] text-slate-500">Tip: On mobile, tap <b>Scan Barcode</b> to scan box barcodes continuously, or <b>Read Photo (OCR)</b> to snap a picture of printed text like <code>S/N: XXXXX</code>.</p>
         </div>
 
         <!-- SAFETY / SDS / MANUAL ATTACHMENT SECTION -->
@@ -184,9 +211,123 @@
           <div id="existingSafetyBadge" class="hidden text-[11px] text-emerald-700 font-medium"></div>
         </div>
 
+        <!-- NOTE OR REMARK SECTION (BOTTOM) -->
+        <div>
+          <label class="block text-xs font-medium text-slate-600 mb-1">Note or Remark (Optional)</label>
+          <textarea id="eqRemark" rows="2" placeholder="e.g., Purchased under 2026 IT Budget, RMA replacement notes, or general remarks..." class="w-full px-3 py-2 rounded-xl border border-slate-200 text-xs"></textarea>
+        </div>
+
         <div class="flex justify-end gap-2 pt-3 border-t border-slate-100">
           <button type="button" onclick="closeModal('eqModal')" class="px-4 py-2 rounded-xl text-xs text-slate-600 hover:bg-slate-100">Cancel</button>
           <button type="submit" class="px-5 py-2 rounded-xl text-xs font-semibold bg-indigo-600 text-white hover:bg-indigo-700">Save Item</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- MOBILE BARCODE / QR SCANNER MODAL -->
+  <div id="serialScannerModal" class="fixed inset-0 bg-slate-900/75 backdrop-blur-sm hidden items-center justify-center z-[60] p-4">
+    <div class="bg-white rounded-2xl w-full max-w-md p-5 shadow-2xl space-y-3">
+      <div class="flex items-center justify-between border-b border-slate-100 pb-3">
+        <div>
+          <h3 class="text-sm font-bold text-slate-800 flex items-center gap-1.5">
+            <i data-lucide="scan-line" class="w-4 h-4 text-indigo-600"></i> Scan Box Barcode / Serial Number
+          </h3>
+          <p class="text-[11px] text-slate-500">Point your mobile camera at the barcode on the box or device</p>
+        </div>
+        <button type="button" onclick="stopMobileSerialScanner()" class="text-slate-400 hover:text-slate-600"><i data-lucide="x" class="w-5 h-5"></i></button>
+      </div>
+      <div id="qrReaderBox" class="w-full rounded-xl overflow-hidden bg-black min-h-[240px]"></div>
+      <div id="scannerLastStatus" class="text-xs text-center text-indigo-700 font-medium">Initializing camera...</div>
+      <div class="flex justify-end">
+        <button type="button" onclick="stopMobileSerialScanner()" class="px-4 py-2 rounded-xl bg-slate-800 text-white text-xs font-semibold">Done Scanning</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- QUICK REPORT WRITE-OFF / DISPOSAL MODAL (WITH 4 PHOTOS) -->
+  <div id="quickWriteOffModal" class="fixed inset-0 bg-slate-900/50 backdrop-blur-sm hidden items-center justify-center z-50 p-4">
+    <div class="bg-white rounded-2xl w-full max-w-2xl max-h-[92vh] overflow-y-auto p-6 shadow-2xl">
+      <div class="flex items-center justify-between pb-4 border-b border-slate-100">
+        <div>
+          <h3 class="text-lg font-bold text-rose-700 flex items-center gap-2">
+            <i data-lucide="trash-2" class="w-5 h-5"></i> แจ้งของเสีย / ขอตัดจำหน่ายออกจากระบบ (Write-off)
+          </h3>
+          <p id="woAssetSubtitle" class="text-xs text-slate-500 mt-0.5"></p>
+        </div>
+        <button onclick="closeModal('quickWriteOffModal')" class="text-slate-400 hover:text-slate-600"><i data-lucide="x" class="w-5 h-5"></i></button>
+      </div>
+      <form id="quickWriteOffForm" class="mt-4 space-y-3.5">
+        <input type="hidden" id="woEqDocId" />
+
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div>
+            <label class="block text-xs font-medium text-slate-600 mb-1">ประเภทการตัดจำหน่าย (Reason Category) *</label>
+            <select id="woReasonCategory" required class="w-full px-3 py-2 rounded-xl border border-slate-200 text-xs bg-white font-medium">
+              <option value="ชำรุดเสียหาย / ซ่อมไม่ได้ (Unrepairable)">ชำรุดเสียหาย / ซ่อมไม่ได้ (Unrepairable)</option>
+              <option value="สูญหาย / ตัด Lost (Lost / Missing)">สูญหาย / ตัด Lost (Lost / Missing)</option>
+              <option value="เสื่อมสภาพ / หมดอายุการใช้งาน (Expired / Obsolete)">เสื่อมสภาพ / หมดอายุการใช้งาน (Expired / Obsolete)</option>
+              <option value="ซ่อมไม่คุ้มค่า (Beyond Economical Repair)">ซ่อมไม่คุ้มค่า (Beyond Economical Repair)</option>
+            </select>
+          </div>
+          <div>
+            <label class="block text-xs font-medium text-slate-600 mb-1">จำนวนที่ขอตัดจำหน่าย (Quantity) *</label>
+            <input type="number" id="woQty" min="1" value="1" required class="w-full px-3 py-2 rounded-xl border border-slate-200 text-xs font-bold" />
+          </div>
+        </div>
+
+        <!-- SELECT OR SCAN SERIAL NUMBER TO WRITE OFF -->
+        <div class="p-3 rounded-xl bg-slate-50 border border-slate-200 space-y-2">
+          <div class="flex items-center justify-between">
+            <label class="text-xs font-semibold text-slate-700">Serial Number ของเครื่องที่เสีย/สูญหาย *</label>
+            <button type="button" onclick="openMobileSerialScanner('writeOffModal')" class="px-2 py-0.5 rounded bg-indigo-100 text-indigo-700 text-[10px] font-bold hover:bg-indigo-200">
+              📷 Scan S/N
+            </button>
+          </div>
+          <div id="woSerialPickerWrap" class="hidden">
+            <select id="woSerialSelect" onchange="if(this.value) document.getElementById('woSerialInput').value = this.value;" class="w-full px-3 py-1.5 rounded-lg border border-slate-200 bg-white text-xs font-mono mb-1.5"></select>
+          </div>
+          <input type="text" id="woSerialInput" required placeholder="ระบุ Serial Number เช่น saaaaaa (หรือพิมพ์ N/A หากไม่มี S/N)" class="w-full px-3 py-2 rounded-lg border border-slate-200 bg-white text-xs font-mono" />
+        </div>
+
+        <div>
+          <label class="block text-xs font-medium text-slate-600 mb-1">รายละเอียดสาเหตุที่ยกเลิกใช้งาน (Detailed Reason) *</label>
+          <textarea id="woReasonDetail" rows="2" required placeholder="อธิบายอาการเสีย สาเหตุการสูญหาย หรือผลประเมินจากช่าง..." class="w-full px-3 py-2 rounded-xl border border-slate-200 text-xs"></textarea>
+        </div>
+
+        <!-- 4 EVIDENCE PHOTOS (AUTO-COMPRESSED) -->
+        <div class="p-3.5 rounded-xl bg-rose-50/70 border border-rose-200 space-y-2.5">
+          <div class="text-xs font-bold text-rose-900 flex items-center justify-between">
+            <span>📸 รูปภาพหลักฐานประกอบการตัดจำหน่าย (สูงสุด 4 รูป — ย่อขนาดอัตโนมัติ)</span>
+            <span class="text-[10px] font-normal text-rose-700">ใช้แสดงบนใบปะหน้ารายงาน 2x2</span>
+          </div>
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs">
+            <div class="p-2 rounded-lg bg-white border border-rose-100">
+              <label class="block text-[11px] font-semibold text-slate-700 mb-1">รูปที่ 1: ภาพรวมตัวเครื่อง / สภาพ</label>
+              <input type="file" id="woPhoto1" accept="image/*" class="w-full text-[11px]" />
+            </div>
+            <div class="p-2 rounded-lg bg-white border border-rose-100">
+              <label class="block text-[11px] font-semibold text-slate-700 mb-1">รูปที่ 2: จุดที่ชำรุด / เสียหาย</label>
+              <input type="file" id="woPhoto2" accept="image/*" class="w-full text-[11px]" />
+            </div>
+            <div class="p-2 rounded-lg bg-white border border-rose-100">
+              <label class="block text-[11px] font-semibold text-slate-700 mb-1">รูปที่ 3: สติ๊กเกอร์ Asset Code / S/N</label>
+              <input type="file" id="woPhoto3" accept="image/*" class="w-full text-[11px]" />
+            </div>
+            <div class="p-2 rounded-lg bg-white border border-rose-100">
+              <label class="block text-[11px] font-semibold text-slate-700 mb-1">รูปที่ 4: เอกสารอ้างอิง / ใบประเมิน</label>
+              <input type="file" id="woPhoto4" accept="image/*" class="w-full text-[11px]" />
+            </div>
+          </div>
+        </div>
+
+        <div class="p-3 rounded-xl bg-amber-50 border border-amber-200 text-[11px] text-amber-900">
+          <b>ผลกระทบต่อสต็อก:</b> เมื่อกดบันทึก รายการนี้จะถูกหักออกจาก <b>Available</b> ทันที (ยืมไม่ได้) และส่งไปยังเมนู <b>2. ของเสีย รอจำหน่าย (รออนุมัติ)</b> เพื่อให้ Admin ตรวจสอบก่อนตัดออกจากระบบถาวรครับ
+        </div>
+
+        <div class="flex justify-end gap-2 pt-3 border-t border-slate-100">
+          <button type="button" onclick="closeModal('quickWriteOffModal')" class="px-4 py-2 rounded-xl text-xs text-slate-600 hover:bg-slate-100">Cancel</button>
+          <button type="submit" id="woSubmitBtn" class="px-5 py-2 rounded-xl text-xs font-semibold bg-rose-600 text-white hover:bg-rose-700">ส่งขออนุมัติตัดจำหน่าย</button>
         </div>
       </form>
     </div>
@@ -306,6 +447,9 @@
   <script>
     let isAuditMode = false;
     let selectedEqIds = new Set();
+    let modalSerialList = []; // Method B: [{ sn: '...', status: 'Available' }]
+    let html5QrInstance = null;
+    let scannerTargetContext = 'eqModal';
 
     // Default built-in categories (merged with custom Firestore 'asset_categories')
     const DEFAULT_CATEGORIES = [
@@ -356,6 +500,379 @@
 
         populateFilters();
         renderStockTable();
+      }
+    });
+
+    // ==================== METHOD B: SERIAL LIST HELPERS ====================
+    function normalizeSerialItems(eq) {
+      if (Array.isArray(eq.serialItems) && eq.serialItems.length > 0) {
+        return eq.serialItems.map(item =>
+          typeof item === 'string'
+            ? { sn: item.trim(), status: 'Available' }
+            : { sn: String(item.sn || '').trim(), status: item.status || 'Available' }
+        ).filter(x => x.sn !== '');
+      }
+      if (eq.serialNumber && String(eq.serialNumber).trim() !== '') {
+        return String(eq.serialNumber)
+          .split(',')
+          .map(s => s.trim())
+          .filter(Boolean)
+          .map(sn => ({ sn, status: 'Available' }));
+      }
+      return [];
+    }
+
+    function renderSerialTagsInModal() {
+      const container = document.getElementById('eqSerialTagsContainer');
+      if (!container) return;
+      if (modalSerialList.length === 0) {
+        container.innerHTML = '<span class="text-[11px] text-slate-400 italic">No serial numbers added yet.</span>';
+        return;
+      }
+      container.innerHTML = modalSerialList.map((item, idx) => {
+        const badgeColor = item.status === 'Available'
+          ? 'bg-indigo-100 text-indigo-800 border-indigo-200'
+          : item.status === 'In Repair'
+            ? 'bg-blue-100 text-blue-800 border-blue-200'
+            : item.status === 'Pending Write-off'
+              ? 'bg-amber-100 text-amber-800 border-amber-200'
+              : 'bg-rose-100 text-rose-800 border-rose-200 line-through';
+
+        return `
+          <span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border text-[11px] font-mono font-semibold ${badgeColor}">
+            <span>${item.sn}</span>
+            ${item.status !== 'Available' ? `<span class="text-[9px] font-sans uppercase px-1 rounded bg-white/80">${item.status}</span>` : ''}
+            <button type="button" onclick="removeSerialTagFromModal(${idx})" class="hover:text-rose-600 font-bold ml-0.5" title="Remove S/N">×</button>
+          </span>
+        `;
+      }).join('');
+    }
+
+    function addSerialTagToModal(rawVal = null) {
+      const inputEl = document.getElementById('eqSingleSerialInput');
+      const val = String(rawVal !== null ? rawVal : inputEl.value).trim();
+      if (!val) return;
+
+      const parts = val.split(/[\n,;]+/).map(s => s.trim()).filter(Boolean);
+      let added = 0;
+      parts.forEach(sn => {
+        if (!modalSerialList.some(x => x.sn.toLowerCase() === sn.toLowerCase())) {
+          modalSerialList.push({ sn, status: 'Available' });
+          added++;
+        }
+      });
+
+      if (rawVal === null) inputEl.value = '';
+      renderSerialTagsInModal();
+
+      // Auto-sync Total Stock upward if user scans more units than current Total
+      const totalEl = document.getElementById('eqTotal');
+      if (Number(totalEl.value || 0) < modalSerialList.length) {
+        totalEl.value = modalSerialList.length;
+      }
+
+      if (added > 0) {
+        Swal.fire({ toast: true, position: 'top-end', icon: 'success', title: `Added S/N: ${parts.join(', ')}`, showConfirmButton: false, timer: 1400 });
+      }
+    }
+
+    function removeSerialTagFromModal(idx) {
+      modalSerialList.splice(idx, 1);
+      renderSerialTagsInModal();
+    }
+
+    // ==================== MOBILE LIVE BARCODE & OCR SCANNER ====================
+    function openMobileSerialScanner(targetContext = 'eqModal') {
+      scannerTargetContext = targetContext;
+      const modal = document.getElementById('serialScannerModal');
+      modal.classList.remove('hidden');
+      modal.classList.add('flex');
+      document.getElementById('scannerLastStatus').innerText = 'Starting rear camera...';
+
+      if (typeof Html5Qrcode === 'undefined') {
+        document.getElementById('scannerLastStatus').innerText = 'Scanner library failed to load. Please check internet connection.';
+        return;
+      }
+
+      html5QrInstance = new Html5Qrcode('qrReaderBox');
+      let lastScannedCode = '';
+      let lastScannedTime = 0;
+
+      html5QrInstance.start(
+        { facingMode: 'environment' },
+        { fps: 12, qrbox: { width: 260, height: 120 } },
+        (decodedText) => {
+          const cleanCode = String(decodedText || '').trim();
+          const now = Date.now();
+          if (!cleanCode || (cleanCode === lastScannedCode && now - lastScannedTime < 2200)) return;
+          lastScannedCode = cleanCode;
+          lastScannedTime = now;
+
+          document.getElementById('scannerLastStatus').innerHTML = `✅ Scanned: <b class="font-mono">${cleanCode}</b>`;
+          if (scannerTargetContext === 'writeOffModal') {
+            document.getElementById('woSerialInput').value = cleanCode;
+            stopMobileSerialScanner();
+            Swal.fire({ toast: true, position: 'top-end', icon: 'success', title: `Captured S/N: ${cleanCode}`, showConfirmButton: false, timer: 1800 });
+          } else {
+            addSerialTagToModal(cleanCode);
+          }
+        },
+        () => {}
+      ).catch(err => {
+        document.getElementById('scannerLastStatus').innerText = `Camera error: ${err}. You can use "Read Photo (OCR)" instead.`;
+      });
+    }
+
+    async function stopMobileSerialScanner() {
+      if (html5QrInstance) {
+        try {
+          await html5QrInstance.stop();
+          html5QrInstance.clear();
+        } catch (e) {}
+        html5QrInstance = null;
+      }
+      closeModal('serialScannerModal');
+    }
+
+    async function handleSerialPhotoOCR(inputEl, targetContext = 'eqModal') {
+      const file = inputEl.files && inputEl.files[0];
+      if (!file) return;
+
+      Swal.fire({
+        title: 'Reading Serial Number from Photo...',
+        text: 'Extracting text from box label (please wait 2-4 seconds)',
+        allowOutsideClick: false,
+        didOpen: () => Swal.showLoading()
+      });
+
+      try {
+        if (typeof Tesseract === 'undefined') {
+          throw new Error('OCR library unavailable.');
+        }
+        const result = await Tesseract.recognize(file, 'eng');
+        const rawText = String(result.data.text || '');
+
+        // Extract candidate serial numbers (after S/N, Serial, SN, or alphanumeric codes 6-24 chars)
+        const candidates = new Set();
+        const snRegex = /(?:S\/N|SN|SERIAL(?:\s*NO\.?)?)[:\s#-]*([A-Z0-9-]{5,25})/gi;
+        let match;
+        while ((match = snRegex.exec(rawText)) !== null) {
+          candidates.add(match[1].toUpperCase());
+        }
+
+        rawText.split(/\s+/).forEach(token => {
+          const clean = token.replace(/[^A-Z0-9-]/gi, '').toUpperCase();
+          if (clean.length >= 6 && clean.length <= 24 && /[A-Z]/.test(clean) && /[0-9]/.test(clean)) {
+            candidates.add(clean);
+          }
+        });
+
+        const list = Array.from(candidates);
+        inputEl.value = '';
+
+        if (list.length === 0) {
+          return Swal.fire('No Serial Detected', 'Could not clearly read a serial number from that photo. Please try a closer photo or type manually.', 'info');
+        }
+
+        const { value: pickedSn } = await Swal.fire({
+          title: 'Select Detected Serial Number',
+          input: 'select',
+          inputOptions: Object.fromEntries(list.map(x => [x, x])),
+          inputValue: list[0],
+          showCancelButton: true,
+          confirmButtonText: 'Use This S/N'
+        });
+
+        if (pickedSn) {
+          if (targetContext === 'writeOffModal') {
+            document.getElementById('woSerialInput').value = pickedSn;
+          } else {
+            addSerialTagToModal(pickedSn);
+          }
+        }
+      } catch (err) {
+        inputEl.value = '';
+        Swal.fire('OCR Error', err.message, 'warning');
+      }
+    }
+
+    // ==================== IMAGE AUTO-COMPRESSION FOR 4 EVIDENCE PHOTOS ====================
+    function compressImageToDataUrl(file, maxWidth = 900, quality = 0.72) {
+      return new Promise((resolve, reject) => {
+        if (!file) return resolve('');
+        const reader = new FileReader();
+        reader.onload = (ev) => {
+          const img = new Image();
+          img.onload = () => {
+            const canvas = document.createElement('canvas');
+            let w = img.width;
+            let h = img.height;
+            if (w > maxWidth) {
+              h = Math.round((h * maxWidth) / w);
+              w = maxWidth;
+            }
+            canvas.width = w;
+            canvas.height = h;
+            const ctx = canvas.getContext('2d');
+            ctx.drawImage(img, 0, 0, w, h);
+            resolve(canvas.toDataURL('image/jpeg', quality));
+          };
+          img.onerror = () => reject(new Error('Invalid image file.'));
+          img.src = ev.target.result;
+        };
+        reader.onerror = () => reject(new Error('Failed to read image file.'));
+        reader.readAsDataURL(file);
+      });
+    }
+
+    // ==================== QUICK WRITE-OFF / DISPOSAL REQUEST MODAL ====================
+    function openQuickWriteOffModal(eqId) {
+      if (!canManageStock()) {
+        return Swal.fire('Permission Required', 'You do not have permission to initiate asset write-offs.', 'info');
+      }
+      const eq = (window.IPS.equipments || []).find(e => e.id === eqId);
+      if (!eq) return;
+
+      const maxDeductible = Number(eq.available || 0) + Number(eq.damaged || 0);
+      if (maxDeductible <= 0) {
+        return Swal.fire('Unavailable', 'No Available or Damaged units left in this record to write off (check In Repair / Reserved).', 'warning');
+      }
+
+      document.getElementById('quickWriteOffForm').reset();
+      document.getElementById('woEqDocId').value = eq.id;
+      document.getElementById('woAssetSubtitle').innerText = `${eq.equipmentId || ''} • ${eq.name} (${eq.lab}) — Available: ${eq.available || 0}, Damaged: ${eq.damaged || 0}`;
+
+      const qtyEl = document.getElementById('woQty');
+      qtyEl.max = maxDeductible;
+      qtyEl.value = 1;
+
+      const serialItems = normalizeSerialItems(eq).filter(s => ['Available', 'Damaged'].includes(s.status));
+      const pickerWrap = document.getElementById('woSerialPickerWrap');
+      const pickerSel = document.getElementById('woSerialSelect');
+      const snInput = document.getElementById('woSerialInput');
+
+      if (serialItems.length > 0) {
+        pickerWrap.classList.remove('hidden');
+        pickerSel.innerHTML = `<option value="">-- Choose from recorded Serial Numbers (${serialItems.length}) --</option>` +
+          serialItems.map(s => `<option value="${s.sn}">${s.sn} (${s.status})</option>`).join('');
+        snInput.value = serialItems[0].sn;
+      } else {
+        pickerWrap.classList.add('hidden');
+        snInput.value = eq.serialNumber || '';
+      }
+
+      const m = document.getElementById('quickWriteOffModal');
+      m.classList.remove('hidden');
+      m.classList.add('flex');
+      if (window.lucide) lucide.createIcons();
+    }
+
+    document.getElementById('quickWriteOffForm').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const btn = document.getElementById('woSubmitBtn');
+      btn.disabled = true;
+      btn.innerText = 'Compressing photos & saving...';
+
+      try {
+        const eqId = document.getElementById('woEqDocId').value;
+        const eq = (window.IPS.equipments || []).find(x => x.id === eqId);
+        if (!eq) throw new Error('Asset record not found.');
+
+        const qty = Number(document.getElementById('woQty').value || 1);
+        const avail = Number(eq.available || 0);
+        const dmg = Number(eq.damaged || 0);
+        if (qty <= 0 || qty > (avail + dmg)) {
+          throw new Error(`Quantity cannot exceed ${avail + dmg} units.`);
+        }
+
+        const reasonCategory = document.getElementById('woReasonCategory').value;
+        const reasonDetail = document.getElementById('woReasonDetail').value.trim();
+        const targetSerial = document.getElementById('woSerialInput').value.trim();
+
+        const photos = [];
+        for (let i = 1; i <= 4; i++) {
+          const fInput = document.getElementById(`woPhoto${i}`);
+          const file = fInput.files && fInput.files[0];
+          const dataUrl = file ? await compressImageToDataUrl(file) : '';
+          photos.push(dataUrl);
+        }
+
+        const now = new Date();
+        const todayStr = now.toISOString().slice(0, 10);
+        const monthKey = todayStr.slice(0, 7);
+        const yearKey = todayStr.slice(0, 4);
+        const ticketId = `WO-${Date.now().toString().slice(-6)}`;
+        const editorName = getCurrentEditorName();
+
+        // Deduct from Damaged first, then Available
+        const fromDmg = Math.min(dmg, qty);
+        const fromAvail = qty - fromDmg;
+        const nextDamaged = Math.max(0, dmg - fromDmg);
+        const nextAvailable = Math.max(0, avail - fromAvail);
+
+        // Update Method B serial status if matching S/N exists
+        const updatedSerialItems = normalizeSerialItems(eq).map(item => {
+          if (targetSerial && item.sn.toLowerCase() === targetSerial.toLowerCase()) {
+            return { ...item, status: 'Pending Write-off', writeOffId: ticketId };
+          }
+          return item;
+        });
+
+        // If entire lot has 0 usable stock left, mark whole record as Pending Write-off
+        const remainingUsable = Number(eq.total || 0) - qty;
+        const nextEqStatus = remainingUsable <= 0 ? 'Pending Write-off' : (eq.status || 'Active');
+
+        await db.collection('equipments').doc(eq.id).update({
+          available: nextAvailable,
+          damaged: nextDamaged,
+          serialItems: updatedSerialItems,
+          status: nextEqStatus,
+          updatedAt: getFormattedNow(),
+          updatedBy: editorName
+        });
+
+        await db.collection('repairs').add({
+          id: ticketId,
+          eqDocId: eq.id,
+          equipmentId: eq.equipmentId || '',
+          equipmentName: eq.name,
+          lab: eq.lab,
+          location: eq.location || '',
+          serialNumber: targetSerial,
+          qty,
+          unit: eq.unit || 'pcs',
+          status: 'Pending Write-off',
+          writeOffCategory: reasonCategory,
+          issue: `[${reasonCategory}] ${reasonDetail}`,
+          writeOffReason: reasonDetail,
+          writeOffPhotos: photos,
+          sentDate: todayStr,
+          writeOffMonth: monthKey,
+          writeOffYear: yearKey,
+          requestedBy: editorName,
+          createdAt: getFormattedNow()
+        });
+
+        await addStockMovement(
+          eq.equipmentId || '',
+          eq.name,
+          eq.lab,
+          'Pending Write-off',
+          -qty,
+          `Requested write-off (${ticketId}${targetSerial ? ', S/N: ' + targetSerial : ''}): ${reasonCategory} - ${reasonDetail}`
+        );
+
+        closeModal('quickWriteOffModal');
+        Swal.fire({
+          icon: 'success',
+          title: 'ส่งคำขอตัดจำหน่ายเรียบร้อย',
+          text: `รายการ ${ticketId} ถูกส่งไปที่เมนู "2. ของเสีย รอจำหน่าย (รออนุมัติ)" แล้วครับ`
+        });
+      } catch (err) {
+        Swal.fire('Error', err.message, 'error');
+      } finally {
+        btn.disabled = false;
+        btn.innerText = 'ส่งขออนุมัติตัดจำหน่าย';
       }
     });
 
@@ -547,14 +1064,12 @@
       const reservedQty = Number(eq.reserved || 0);
       const inRepairQty = Number(eq.inRepair || 0);
 
-      // Check active/pending requisitions linked to this item
       const activeRequests = (window.IPS.requests || []).filter(r =>
         ['Pending', 'Approved', 'Partial', 'Return Pending'].includes(r.status) &&
         Array.isArray(r.items) &&
         r.items.some(it => it.eqDocId === eq.id)
       );
 
-      // Layer 1: Safety Lock against active loans, repairs, or pending requests
       if (reservedQty > 0 || inRepairQty > 0 || activeRequests.length > 0) {
         const reqCodes = activeRequests.map(r => r.requestCode || r.id).join(', ');
         return Swal.fire({
@@ -575,7 +1090,6 @@
         });
       }
 
-      // Layer 2: Offer Safe Archive vs Permanent Hard Delete
       const isAlreadyArchived = eq.status === 'Inactive';
       const choice = await Swal.fire({
         icon: 'warning',
@@ -623,7 +1137,6 @@
           'success'
         );
       } else if (choice.isDenied) {
-        // Layer 3: Type DELETE confirmation for Permanent Delete
         const confirmHard = await Swal.fire({
           icon: 'warning',
           title: 'Confirm Permanent Delete',
@@ -826,6 +1339,7 @@
                 location: destLocation || '',
                 formula: eq.formula || '',
                 serialNumber: eq.serialNumber || '',
+                serialItems: eq.serialItems || [],
                 productCode: eq.productCode || '',
                 type: eq.type || eq.category || 'Equipment',
                 unit: eq.unit || 'pcs',
@@ -838,6 +1352,7 @@
                 expiryDate: eq.expiryDate || '',
                 supplier: eq.supplier || '',
                 hazardNote: eq.hazardNote || '',
+                remark: eq.remark || '',
                 safetyLink: eq.safetyLink || '',
                 safetyFileName: eq.safetyFileName || '',
                 safetyFileData: eq.safetyFileData || '',
@@ -897,6 +1412,16 @@
       const eq = (window.IPS.equipments || []).find(e => e.id === eqDocId);
       if (!eq) return;
 
+      const serials = normalizeSerialItems(eq);
+      const serialBadgesHtml = serials.length > 0
+        ? `<div class="p-2.5 rounded-xl bg-slate-100 border border-slate-200">
+            <div class="font-bold text-slate-700 mb-1.5">Serial Numbers (${serials.length} units):</div>
+            <div class="flex flex-wrap gap-1.5">
+              ${serials.map(s => `<span class="px-2 py-0.5 rounded bg-white border border-slate-300 font-mono text-[11px]">${s.sn} <span class="text-[9px] text-slate-500">[${s.status}]</span></span>`).join('')}
+            </div>
+          </div>`
+        : '';
+
       let fileHtml = '';
       if (eq.safetyFileData) {
         if (String(eq.safetyFileData).startsWith('data:application/pdf')) {
@@ -920,12 +1445,18 @@
         width: 650,
         html: `
           <div class="text-left text-xs space-y-2">
-            ${eq.serialNumber ? `<div class="p-2.5 rounded-xl bg-slate-100 border border-slate-200 font-mono"><b>Serial Number / CAS:</b> ${eq.serialNumber}</div>` : ''}
+            ${serialBadgesHtml}
             ${eq.productCode ? `<div class="p-2.5 rounded-xl bg-slate-100 border border-slate-200 font-mono"><b>Product Number / Code:</b> ${eq.productCode}</div>` : ''}
             <div class="p-3 rounded-xl bg-amber-50 border border-amber-200 text-amber-950">
-              <b>Note:</b><br>
-              ${eq.hazardNote ? String(eq.hazardNote).replace(/\n/g, '<br>') : 'No specific note recorded.'}
+              <b>Handling / Spec Note:</b><br>
+              ${eq.hazardNote ? String(eq.hazardNote).replace(/\n/g, '<br>') : 'No specific handling note recorded.'}
             </div>
+            ${eq.remark ? `
+              <div class="p-3 rounded-xl bg-slate-50 border border-slate-200 text-slate-800">
+                <b>Note / Remark:</b><br>
+                ${String(eq.remark).replace(/\n/g, '<br>')}
+              </div>
+            ` : ''}
             ${(eq.updatedAt || eq.createdAt) ? `
               <div class="p-2.5 rounded-xl bg-indigo-50/70 border border-indigo-100 text-[11px] text-indigo-900">
                 ${eq.updatedAt ? `<div><b>Last Updated:</b> ${eq.updatedAt} ${eq.updatedBy ? `by ${eq.updatedBy}` : ''}</div>` : ''}
@@ -978,490 +1509,15 @@
         const eqCat = eq.type || eq.category || 'Equipment';
         if (typeF !== 'All' && eqCat !== typeF) return false;
         if (q) {
-          const hay = `${eq.equipmentId || ''} ${eq.serialNumber || ''} ${eq.productCode || ''} ${eq.name || ''} ${eq.formula || ''} ${eq.lab || ''} ${eq.location || ''} ${eqCat}`.toLowerCase();
+          const serialHay = normalizeSerialItems(eq).map(s => s.sn).join(' ');
+          const hay = `${eq.equipmentId || ''} ${eq.serialNumber || ''} ${serialHay} ${eq.productCode || ''} ${eq.name || ''} ${eq.formula || ''} ${eq.lab || ''} ${eq.location || ''} ${eq.remark || ''} ${eqCat}`.toLowerCase();
           if (!hay.includes(q)) return false;
         }
         return true;
       }).sort((a, b) => String(a.equipmentId || '').localeCompare(String(b.equipmentId || '')));
     }
 
-    function renderStockTable() {
-      const list = getFilteredEquipments();
-      const manageOk = canManageStock();
-
-      const totalItems = list.length;
-      const totalAvail = list.reduce((s, e) => s + Number(e.available || 0), 0);
-      const totalDamaged = list.reduce((s, e) => s + Number(e.damaged || 0), 0);
-      const totalInRepair = list.reduce((s, e) => s + Number(e.inRepair || 0), 0);
-      const lowStockCount = list.filter(e => (e.status || 'Active') === 'Active' && Number(e.available || 0) <= Number(e.minStock || 0)).length;
-
-      document.getElementById('stockSummaryCards').innerHTML = `
-        <div class="glass-card rounded-2xl p-3.5">
-          <div class="text-[11px] text-slate-500 font-medium">Total SKUs / Assets</div>
-          <div class="text-xl font-bold text-slate-800 mt-0.5">${totalItems}</div>
-        </div>
-        <div class="glass-card rounded-2xl p-3.5">
-          <div class="text-[11px] text-emerald-600 font-medium">Available Units</div>
-          <div class="text-xl font-bold text-emerald-700 mt-0.5">${totalAvail.toLocaleString()}</div>
-        </div>
-        <div class="glass-card rounded-2xl p-3.5">
-          <div class="text-[11px] text-rose-600 font-medium">Low Stock Alerts</div>
-          <div class="text-xl font-bold text-rose-700 mt-0.5">${lowStockCount}</div>
-        </div>
-        <div class="glass-card rounded-2xl p-3.5">
-          <div class="text-[11px] text-amber-600 font-medium">Damaged Units</div>
-          <div class="text-xl font-bold text-amber-700 mt-0.5">${totalDamaged}</div>
-        </div>
-        <div class="glass-card rounded-2xl p-3.5">
-          <div class="text-[11px] text-blue-600 font-medium">In Repair</div>
-          <div class="text-xl font-bold text-blue-700 mt-0.5">${totalInRepair}</div>
-        </div>
-      `;
-
-      const tbody = document.getElementById('stockTbody');
-      if (list.length === 0) {
-        tbody.innerHTML = '<tr><td colspan="10" class="p-8 text-center text-slate-400">No inventory or asset items match your filters.</td></tr>';
-        return;
-      }
-
-      tbody.innerHTML = list.map(eq => {
-        const isArchived = (eq.status || 'Active') === 'Inactive';
-        const isLow = !isArchived && Number(eq.available || 0) <= Number(eq.minStock || 0);
-        const repairCount = (window.IPS.repairs || []).filter(r => r.eqDocId === eq.id || r.equipmentName === eq.name).length;
-        const hasSafety = Boolean(eq.hazardNote || eq.safetyFileData || eq.safetyLink);
-        const displayCat = eq.type || eq.category || 'Equipment';
-        const lastDate = eq.updatedAt || eq.createdAt || '';
-        const lastUser = eq.updatedBy || eq.createdBy || '';
-
-        return `
-          <tr class="hover:bg-slate-50/70 ${isArchived ? 'opacity-60 bg-slate-100/60' : (isLow ? 'bg-rose-50/30' : '')}">
-            <td class="p-3.5">
-              <input type="checkbox" ${selectedEqIds.has(eq.id) ? 'checked' : ''} onchange="toggleSelectOne('${eq.id}', this.checked)" />
-            </td>
-            <td class="p-3.5">
-              <div class="flex flex-wrap items-center gap-1.5">
-                <span class="font-mono text-[11px] font-bold text-indigo-600">${eq.equipmentId || eq.id.slice(0, 6)}</span>
-                ${hasSafety ? `<button type="button" onclick="viewItemSafety('${eq.id}')" class="px-1.5 py-0.2 rounded bg-amber-100 text-amber-800 hover:bg-amber-200 text-[9px] font-bold">ℹ️ Info</button>` : ''}
-                ${isArchived ? `<span class="px-1.5 py-0.2 rounded bg-slate-200 text-slate-700 text-[9px] font-bold">ARCHIVED</span>` : ''}
-                ${lastDate ? `
-                  <div class="relative group inline-flex items-center">
-                    <span class="px-1.5 py-0.5 rounded-full bg-slate-100/90 border border-slate-200/80 text-slate-500 text-[9px] font-medium cursor-help hover:bg-indigo-50 hover:text-indigo-700 hover:border-indigo-200 transition">
-                      🕒 ${lastDate.slice(0, 10)}
-                    </span>
-                    <div class="pointer-events-none opacity-0 group-hover:opacity-100 transition-opacity duration-150 absolute left-0 bottom-full mb-1.5 z-30 w-56 p-2.5 rounded-xl bg-slate-900/95 text-white text-[10px] shadow-xl backdrop-blur-sm">
-                      <div class="font-bold text-indigo-300 mb-0.5">${eq.updatedAt ? 'แก้ไขล่าสุด (Last Updated)' : 'สร้างเมื่อ (Created)'}</div>
-                      <div class="font-mono text-slate-100">${lastDate}</div>
-                      ${lastUser ? `<div class="text-slate-300 mt-0.5 truncate">โดย: ${lastUser}</div>` : ''}
-                      ${(eq.updatedAt && eq.createdAt && eq.updatedAt !== eq.createdAt) ? `<div class="text-slate-400 text-[9px] mt-1 pt-1 border-t border-slate-700/80">สร้างครั้งแรก: ${eq.createdAt}</div>` : ''}
-                    </div>
-                  </div>
-                ` : ''}
-              </div>
-              <div class="font-bold text-slate-800">${eq.name} ${eq.formula ? `<span class="text-blue-600 font-mono text-[11px]">(${eq.formula})</span>` : ''}</div>
-              ${eq.serialNumber ? `<div class="text-[10px] font-mono text-slate-500">S/N: ${eq.serialNumber}</div>` : ''}
-              ${eq.productCode ? `<div class="text-[10px] font-mono text-slate-500">P/N: ${eq.productCode}</div>` : ''}
-              ${isLow ? `<span class="px-1.5 py-0.2 rounded bg-rose-100 text-rose-700 text-[9px] font-bold">LOW STOCK (Min: ${eq.minStock || 0})</span>` : ''}
-            </td>
-            <td class="p-3.5">
-              <div class="flex flex-wrap items-center gap-1">
-                <span class="px-2 py-0.5 rounded bg-purple-100 text-purple-700 text-[10px] font-medium">${eq.lab}</span>
-                ${eq.location ? `<span class="px-2 py-0.5 rounded bg-slate-100 text-slate-700 text-[10px] font-medium">📍 ${eq.location}</span>` : ''}
-              </div>
-              <div class="text-[10px] text-slate-400 mt-0.5">${displayCat} • ${eq.unit || 'pcs'}</div>
-            </td>
-            <td class="p-3.5 text-center font-bold text-slate-700">${eq.total || 0}</td>
-            <td class="p-3.5 text-center font-bold ${isLow ? 'text-rose-600' : 'text-emerald-600'}">${eq.available || 0}</td>
-            <td class="p-3.5 text-center text-indigo-600 font-medium">${eq.reserved || 0}</td>
-            <td class="p-3.5 text-center ${Number(eq.damaged || 0) > 0 ? 'text-amber-600 font-bold' : 'text-slate-400'}">${eq.damaged || 0}</td>
-            <td class="p-3.5 text-center ${Number(eq.inRepair || 0) > 0 ? 'text-blue-600 font-bold' : 'text-slate-400'}">${eq.inRepair || 0}</td>
-            ${isAuditMode ? `
-              <td class="p-3.5 text-center bg-amber-50/70">
-                <div class="inline-flex items-center gap-1">
-                  <input type="number" id="audit_qty_${eq.id}" min="0" value="${eq.available || 0}" class="w-16 px-2 py-1 rounded border border-amber-300 text-xs font-bold text-center bg-white" />
-                  <button type="button" onclick="reconcileAuditItem('${eq.id}')" class="px-2 py-1 rounded bg-amber-600 text-white text-[10px] font-semibold hover:bg-amber-700">Reconcile</button>
-                </div>
-              </td>
-            ` : ''}
-            <td class="p-3.5 text-right space-x-1 whitespace-nowrap">
-              ${manageOk && !isArchived ? `
-                <button type="button" onclick="openTransferModal('${eq.id}')" class="px-2 py-1 rounded-lg bg-purple-50 text-purple-700 hover:bg-purple-100 text-[11px] font-semibold" title="Transfer to another room">
-                  Transfer
-                </button>
-              ` : ''}
-              <button type="button" onclick="openServiceHistoryModal('${eq.id}')" class="px-2 py-1 rounded-lg bg-slate-100 text-slate-700 hover:bg-indigo-50 hover:text-indigo-700 text-[11px] font-medium" title="View repair & transfer history">
-                History ${repairCount > 0 ? `(${repairCount})` : ''}
-              </button>
-              <button type="button" onclick="printSingleA12Label('${eq.id}')" class="px-2 py-1 rounded-lg bg-indigo-50 text-indigo-700 hover:bg-indigo-100 text-[11px] font-medium" title="Print A-12 Sticker 34x79mm">
-                Label
-              </button>
-              ${manageOk ? `
-                <button type="button" onclick="openEquipmentModal('${eq.id}')" class="px-2 py-1 rounded-lg bg-blue-50 text-blue-700 hover:bg-blue-100 text-[11px] font-medium">Edit</button>
-                <button type="button" onclick="handleSafeDeleteItem('${eq.id}')" class="px-2 py-1 rounded-lg bg-rose-50 text-rose-600 hover:bg-rose-100 text-[11px] font-semibold" title="Archive or safely delete item">
-                  Del
-                </button>
-              ` : ''}
-            </td>
-          </tr>
-        `;
-      }).join('');
-    }
-
-    // ==================== 1. PHYSICAL STOCK AUDIT RECONCILE ====================
-    async function reconcileAuditItem(eqId) {
-      const eq = (window.IPS.equipments || []).find(e => e.id === eqId);
-      if (!eq) return;
-
-      const countedAvail = Number(document.getElementById(`audit_qty_${eqId}`).value);
-      const systemAvail = Number(eq.available || 0);
-      const diff = countedAvail - systemAvail;
-
-      if (diff === 0) {
-        return Swal.fire({ toast: true, position: 'top-end', icon: 'info', title: 'No variance — stock matches system!', showConfirmButton: false, timer: 1800 });
-      }
-
-      const { value: auditNote } = await Swal.fire({
-        title: `Reconcile Stock Variance: ${eq.name}`,
-        html: `
-          <div class="text-left text-xs space-y-2">
-            <p>System Available: <b>${systemAvail}</b> → Actual Counted: <b>${countedAvail}</b> (Variance: <b class="${diff < 0 ? 'text-rose-600' : 'text-emerald-600'}">${diff > 0 ? '+' + diff : diff}</b>)</p>
-            <input id="swalAuditReason" class="w-full px-3 py-2 rounded-lg border border-slate-200 mt-2" placeholder="Audit reason (e.g., Semester 2 Physical Count / Found extra unit)" />
-          </div>
-        `,
-        showCancelButton: true,
-        confirmButtonText: 'Confirm Adjustment',
-        preConfirm: () => document.getElementById('swalAuditReason').value.trim() || 'Physical Stock Audit Adjustment'
-      });
-
-      if (!auditNote) return;
-
-      const newTotal = Math.max(0, Number(eq.total || 0) + diff);
-      await db.collection('equipments').doc(eq.id).update({
-        total: newTotal,
-        available: countedAvail,
-        updatedAt: getFormattedNow(),
-        updatedBy: getCurrentEditorName()
-      });
-
-      await addStockMovement(
-        eq.equipmentId || '',
-        eq.name,
-        eq.lab,
-        'Stock Audit',
-        diff,
-        `Audit (${systemAvail} -> ${countedAvail}): ${auditNote}`
-      );
-
-      Swal.fire('Reconciled', `${eq.name} updated to ${countedAvail} available.`, 'success');
-    }
-
-    // ==================== 2. PRINT STICKER LABELS A-12 (34 x 79 MM) ====================
-    function printSingleA12Label(eqId) {
-      const eq = (window.IPS.equipments || []).find(e => e.id === eqId);
-      if (eq) generateA12PrintWindow([eq]);
-    }
-
-    function openPrintLabelsModal() {
-      const items = selectedEqIds.size > 0
-        ? (window.IPS.equipments || []).filter(e => selectedEqIds.has(e.id))
-        : getFilteredEquipments();
-
-      if (items.length === 0) {
-        return Swal.fire('No Items', 'Please select at least one item to print labels.', 'warning');
-      }
-      generateA12PrintWindow(items);
-    }
-
-    function generateA12PrintWindow(items) {
-      const win = window.open('', '_blank', 'width=900,height=700');
-      const labelsHtml = items.map(eq => {
-        const fullCode = eq.equipmentId || eq.id.slice(0, 8).toUpperCase();
-        const permanentCoreCode = getCoreAssetId(fullCode);
-        const qrData = encodeURIComponent(`IPS|${eq.id}|${permanentCoreCode}|${eq.name}`);
-        const qrUrl = `https://api.qrserver.com/v1/create-qr-code/?size=120x120&data=${qrData}`;
-        return `
-          <div class="label-box">
-            <img src="${qrUrl}" class="qr-img" alt="QR" />
-            <div class="info">
-              <div class="school">IPS ASSET SYSTEM</div>
-              <div class="code">${permanentCoreCode}</div>
-              <div class="name">${eq.name}</div>
-              <div class="room">Room: ${eq.lab}${eq.location ? ` (${eq.location})` : ''}</div>
-            </div>
-          </div>
-        `;
-      }).join('');
-
-      win.document.write(`
-        <!DOCTYPE html>
-        <html>
-        <head>
-          <title>Print Asset Labels (A-12: 34mm x 79mm)</title>
-          <style>
-            @page { margin: 8mm; }
-            body { font-family: Arial, sans-serif; margin: 0; padding: 10px; background: #f8fafc; }
-            .toolbar { background: #1e293b; color: #fff; padding: 10px 16px; border-radius: 8px; margin-bottom: 14px; display: flex; justify-content: space-between; align-items: center; font-size: 13px; }
-            .toolbar button { background: #4f46e5; color: #fff; border: none; padding: 7px 14px; border-radius: 6px; font-weight: bold; cursor: pointer; }
-            .sheet { display: flex; flex-wrap: wrap; gap: 4mm; }
-            .label-box {
-              width: 79mm;
-              height: 34mm;
-              box-sizing: border-box;
-              border: 1px dashed #94a3b8;
-              background: #fff;
-              border-radius: 2mm;
-              padding: 2.5mm 3mm;
-              display: flex;
-              align-items: center;
-              gap: 3mm;
-              page-break-inside: avoid;
-            }
-            .qr-img { width: 25mm; height: 25mm; flex-shrink: 0; }
-            .info { overflow: hidden; line-height: 1.25; }
-            .school { font-size: 7pt; font-weight: bold; color: #4f46e5; letter-spacing: 0.4px; }
-            .code { font-size: 11.5pt; font-weight: 800; font-family: monospace; color: #0f172a; margin: 1px 0; }
-            .name { font-size: 8.5pt; font-weight: bold; color: #1e293b; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
-            .room { font-size: 7.5pt; color: #475569; margin-top: 2px; }
-            @media print {
-              body { background: #fff; padding: 0; }
-              .toolbar { display: none; }
-              .label-box { border: 0.2mm solid #e2e8f0; }
-            }
-          </style>
-        </head>
-        <body>
-          <div class="toolbar">
-            <span><b>Sticker Size: A-12 (34mm x 79mm)</b> • Total Labels: ${items.length}</span>
-            <button onclick="window.print()">Print Labels Now</button>
-          </div>
-          <div class="sheet">${labelsHtml}</div>
-        </body>
-        </html>
-      `);
-      win.document.close();
-    }
-
-    // ==================== 3. SERVICE, TRANSFER & REPAIR HISTORY MODAL ====================
-    function openServiceHistoryModal(eqId) {
-      const eq = (window.IPS.equipments || []).find(e => e.id === eqId);
-      if (!eq) return;
-
-      const coreId = getCoreAssetId(eq.equipmentId || '');
-      document.getElementById('historyModalMeta').innerText = `${eq.equipmentId || ''} | ${eq.name} (${eq.lab}${eq.location ? ' • ' + eq.location : ''})${eq.serialNumber ? ' • S/N: ' + eq.serialNumber : ''}${eq.productCode ? ' • P/N: ' + eq.productCode : ''}${eq.updatedAt ? ' • Last Updated: ' + eq.updatedAt : ''}`;
-
-      const repairs = (window.IPS.repairs || []).filter(r => r.eqDocId === eq.id || (r.equipmentName === eq.name && r.lab === eq.lab));
-      const totalRepairCost = repairs.reduce((s, r) => s + Number(r.cost || 0), 0);
-
-      const moves = (window.IPS.movements || []).filter(m =>
-        (coreId && String(m.equipmentId || '').startsWith(coreId)) ||
-        (m.equipmentName === eq.name && m.lab === eq.lab)
-      ).slice(-25).reverse();
-
-      document.getElementById('historySummaryBox').innerHTML = `
-        <div class="grid grid-cols-3 gap-3 text-xs">
-          <div class="p-3 rounded-xl bg-blue-50 border border-blue-100">
-            <div class="text-blue-600 font-medium">Total Repair Tickets</div>
-            <div class="text-lg font-bold text-blue-900 mt-0.5">${repairs.length} time(s)</div>
-          </div>
-          <div class="p-3 rounded-xl bg-amber-50 border border-amber-100">
-            <div class="text-amber-700 font-medium">Cumulative Repair Cost</div>
-            <div class="text-lg font-bold text-amber-900 mt-0.5">${totalRepairCost.toLocaleString()} THB</div>
-          </div>
-          <div class="p-3 rounded-xl bg-slate-50 border border-slate-200">
-            <div class="text-slate-500 font-medium">Currently In Repair</div>
-            <div class="text-lg font-bold text-slate-800 mt-0.5">${eq.inRepair || 0} ${eq.unit || 'pcs'}</div>
-          </div>
-        </div>
-      `;
-
-      let html = '<div class="text-xs font-bold text-slate-700 mt-2">Repair Records</div>';
-      if (repairs.length === 0) {
-        html += '<div class="p-3 rounded-xl bg-slate-50 text-xs text-slate-400">No repair tickets recorded for this item.</div>';
-      } else {
-        html += repairs.map(r => `
-          <div class="p-3 rounded-xl border border-slate-200 bg-white text-xs flex justify-between items-center">
-            <div>
-              <b class="text-indigo-700">${r.id}</b> (${r.sentDate}) — ${r.issue}
-              <div class="text-[11px] text-slate-400">Vendor: ${r.vendor || 'Internal'} • Cost: ${Number(r.cost || 0).toLocaleString()} THB</div>
-            </div>
-            <span class="px-2 py-0.5 rounded-full bg-slate-100 font-semibold text-[10px]">${r.status}</span>
-          </div>
-        `).join('');
-      }
-
-      html += '<div class="text-xs font-bold text-slate-700 mt-4">Edit, Transfer, Audit & Stock Movement Log</div>';
-      if (moves.length === 0) {
-        html += '<div class="p-3 rounded-xl bg-slate-50 text-xs text-slate-400">No movements logged yet.</div>';
-      } else {
-        html += moves.map(m => `
-          <div class="p-2.5 rounded-lg bg-slate-50 border border-slate-100 text-[11px] flex justify-between gap-2">
-            <span><b>[${m.action}]</b> (${m.lab}) ${m.note} <span class="text-slate-400">by ${m.staff}</span></span>
-            <span class="font-mono text-slate-500 shrink-0">${m.date}</span>
-          </div>
-        `).join('');
-      }
-
-      document.getElementById('historyTimelineContainer').innerHTML = html;
-      const modal = document.getElementById('historyModal');
-      modal.classList.remove('hidden');
-      modal.classList.add('flex');
-      if (window.lucide) lucide.createIcons();
-    }
-
-    // ==================== ADD / EDIT EQUIPMENT & ASSET ====================
-    function openEquipmentModal(eqId = null) {
-      populateFilters();
-      document.getElementById('eqForm').reset();
-      document.getElementById('eqDocId').value = eqId || '';
-      const badgeEl = document.getElementById('existingSafetyBadge');
-      badgeEl.classList.add('hidden');
-      badgeEl.innerText = '';
-
-      const updatedBadge = document.getElementById('eqLastUpdatedBadge');
-      updatedBadge.classList.add('hidden');
-      updatedBadge.innerText = '';
-
-      if (eqId) {
-        const eq = (window.IPS.equipments || []).find(e => e.id === eqId);
-        if (eq) {
-          document.getElementById('eqModalTitle').innerText = 'Edit Asset / Equipment / Chemical';
-          if (eq.updatedAt || eq.createdAt) {
-            updatedBadge.innerText = eq.updatedAt
-              ? `🕒 Last updated: ${eq.updatedAt}${eq.updatedBy ? ` by ${eq.updatedBy}` : ''}`
-              : `🕒 Created: ${eq.createdAt}${eq.createdBy ? ` by ${eq.createdBy}` : ''}`;
-            updatedBadge.classList.remove('hidden');
-          }
-
-          const catVal = eq.type || eq.category || 'Equipment';
-          document.getElementById('eqType').value = catVal;
-          document.getElementById('eqLab').value = eq.lab;
-          document.getElementById('eqCode').value = eq.equipmentId || generateGlobalCategoryAssetCode(catVal, eq.lab);
-          document.getElementById('eqName').value = eq.name || '';
-          document.getElementById('eqLocation').value = eq.location || '';
-          document.getElementById('eqFormula').value = eq.formula || '';
-          document.getElementById('eqSerial').value = eq.serialNumber || '';
-          document.getElementById('eqProductCode').value = eq.productCode || '';
-          document.getElementById('eqUnit').value = eq.unit || 'pcs';
-          document.getElementById('eqTotal').value = eq.total || 0;
-          document.getElementById('eqMinStock').value = eq.minStock || 1;
-          document.getElementById('eqExpiry').value = eq.expiryDate || '';
-          document.getElementById('eqSupplier').value = eq.supplier || '';
-          document.getElementById('eqHazardNote').value = eq.hazardNote || '';
-          document.getElementById('eqSafetyLink').value = eq.safetyLink || '';
-
-          if (eq.safetyFileName) {
-            badgeEl.innerText = `✓ Existing File Attached: ${eq.safetyFileName} (Upload a new file to replace)`;
-            badgeEl.classList.remove('hidden');
-          }
-        }
-      } else {
-        document.getElementById('eqModalTitle').innerText = 'Add New Asset / Equipment / Chemical';
-        const defaultCat = document.getElementById('eqType').value;
-        const defaultRoom = document.getElementById('eqLab').value;
-        document.getElementById('eqCode').value = generateGlobalCategoryAssetCode(defaultCat, defaultRoom);
-      }
-
-      const m = document.getElementById('eqModal');
-      m.classList.remove('hidden');
-      m.classList.add('flex');
-      if (window.lucide) lucide.createIcons();
-    }
-
-    document.getElementById('eqForm').addEventListener('submit', async (e) => {
-      e.preventDefault();
-      try {
-        const docId = document.getElementById('eqDocId').value;
-        const total = Number(document.getElementById('eqTotal').value || 0);
-        const safetyFileInput = document.getElementById('eqSafetyFile');
-        const safetyFile = safetyFileInput.files && safetyFileInput.files[0];
-        const parsedSafetyFile = await readFileAsBase64(safetyFile);
-        const nowStr = getFormattedNow();
-        const editorStr = getCurrentEditorName();
-
-        const payload = {
-          equipmentId: document.getElementById('eqCode').value.trim(),
-          lab: document.getElementById('eqLab').value,
-          name: document.getElementById('eqName').value.trim(),
-          location: document.getElementById('eqLocation').value.trim(),
-          formula: document.getElementById('eqFormula').value.trim(),
-          serialNumber: document.getElementById('eqSerial').value.trim(),
-          productCode: document.getElementById('eqProductCode').value.trim(),
-          type: document.getElementById('eqType').value,
-          unit: document.getElementById('eqUnit').value.trim(),
-          total,
-          minStock: Number(document.getElementById('eqMinStock').value || 0),
-          expiryDate: document.getElementById('eqExpiry').value,
-          supplier: document.getElementById('eqSupplier').value.trim(),
-          hazardNote: document.getElementById('eqHazardNote').value.trim(),
-          safetyLink: document.getElementById('eqSafetyLink').value.trim(),
-          updatedAt: nowStr,
-          updatedBy: editorStr,
-          status: 'Active'
-        };
-
-        if (parsedSafetyFile) {
-          payload.safetyFileName = parsedSafetyFile.fileName;
-          payload.safetyFileData = parsedSafetyFile.fileData;
-        }
-
-        if (docId) {
-          const existing = (window.IPS.equipments || []).find(x => x.id === docId);
-          const diff = total - Number(existing.total || 0);
-          payload.available = Math.max(0, Number(existing.available || 0) + diff);
-          await db.collection('equipments').doc(docId).update(payload);
-
-          const changes = [];
-          if ((existing.name || '') !== payload.name) changes.push(`Name: "${existing.name || ''}" → "${payload.name}"`);
-          if ((existing.lab || '') !== payload.lab) changes.push(`Room: ${existing.lab} → ${payload.lab}`);
-          if ((existing.location || '') !== payload.location) changes.push(`Location: "${existing.location || '-'}" → "${payload.location || '-'}"`);
-          if (Number(existing.total || 0) !== total) changes.push(`Total: ${existing.total || 0} → ${total}`);
-          if ((existing.serialNumber || '') !== payload.serialNumber) changes.push(`S/N: "${existing.serialNumber || '-'}" → "${payload.serialNumber || '-'}"`);
-          if ((existing.productCode || '') !== payload.productCode) changes.push(`P/N: "${existing.productCode || '-'}" → "${payload.productCode || '-'}"`);
-          if ((existing.expiryDate || '') !== payload.expiryDate) changes.push(`Expiry: "${existing.expiryDate || '-'}" → "${payload.expiryDate || '-'}"`);
-
-          await addStockMovement(
-            payload.equipmentId,
-            payload.name,
-            payload.lab,
-            'Item Edited',
-            diff,
-            changes.length > 0 ? `Updated (${changes.join(', ')})` : 'Updated item details'
-          );
-        } else {
-          payload.available = total;
-          payload.reserved = 0;
-          payload.damaged = 0;
-          payload.inRepair = 0;
-          payload.createdAt = nowStr;
-          payload.createdBy = editorStr;
-          await db.collection('equipments').add(payload);
-          await addStockMovement(payload.equipmentId, payload.name, payload.lab, 'Initial Stock', total, 'Added new asset/item to registry');
-        }
-
-        closeModal('eqModal');
-        Swal.fire('Saved', `Item ${payload.equipmentId} saved to registry.`, 'success');
-      } catch (err) {
-        Swal.fire('Attachment Error', err.message, 'warning');
-      }
-    });
-
-    function exportStockCSV() {
-      const today = new Date().toISOString().slice(0, 10);
-      const headers = ['Asset ID', 'Core ID', 'Name', 'Formula/Model', 'Serial Number', 'Product Code', 'Room', 'Storage Location', 'Category', 'Status', 'Unit', 'Total', 'Available', 'Reserved', 'Damaged', 'In Repair', 'Min Stock', 'Expiry Date', 'Supplier', 'Note', 'Last Updated', 'Updated By'];
-      const rows = getFilteredEquipments().map(e => [
-        e.equipmentId || '', getCoreAssetId(e.equipmentId || ''), e.name, e.formula || '', e.serialNumber || '', e.productCode || '', e.lab, e.location || '', e.type || e.category || 'Equipment', e.status || 'Active', e.unit || 'pcs',
-        e.total || 0, e.available || 0, e.reserved || 0, e.damaged || 0, e.inRepair || 0,
-        e.minStock || 0, e.expiryDate || '', e.supplier || '', e.hazardNote || '', e.updatedAt || e.createdAt || '', e.updatedBy || e.createdBy || ''
-      ]);
-      exportDataToCSV(`IPS_Assets_${today}.csv`, headers, rows);
-    }
-
-    function closeModal(id) {
-      const m = document.getElementById(id);
-      if (m) {
-        m.classList.add('hidden');
-        m.classList.remove('flex');
-      }
-    }
-  </script>
-</body>
-</html>
+    // Group-level Minimum Alert check (handles multiple purchase lots of same item+room accurately)
+    function isGroupLowStock(eq) {
+      const status = eq.status || 'Active';
+      if (status !== 'Active
