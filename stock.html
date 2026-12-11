@@ -1520,4 +1520,529 @@
     // Group-level Minimum Alert check (handles multiple purchase lots of same item+room accurately)
     function isGroupLowStock(eq) {
       const status = eq.status || 'Active';
-      if (status !== 'Active
+      if (status !== 'Active') return false;
+      const minThreshold = Number(eq.minStock || 0);
+      if (minThreshold <= 0) return false;
+
+      const sameGroup = (window.IPS.equipments || []).filter(x =>
+        (x.status || 'Active') === 'Active' &&
+        x.lab === eq.lab &&
+        String(x.name || '').trim().toLowerCase() === String(eq.name || '').trim().toLowerCase()
+      );
+      const combinedAvailable = sameGroup.reduce((sum, x) => sum + Number(x.available || 0), 0);
+      return combinedAvailable <= minThreshold;
+    }
+
+    function renderStockTable() {
+      const list = getFilteredEquipments();
+      const manageOk = canManageStock();
+
+      const totalItems = list.length;
+      const totalAvail = list.reduce((s, e) => s + Number(e.available || 0), 0);
+      const totalDamaged = list.reduce((s, e) => s + Number(e.damaged || 0), 0);
+      const totalInRepair = list.reduce((s, e) => s + Number(e.inRepair || 0), 0);
+      const lowStockCount = list.filter(e => isGroupLowStock(e)).length;
+
+      document.getElementById('stockSummaryCards').innerHTML = `
+        <div class="glass-card rounded-2xl p-3.5">
+          <div class="text-[11px] text-slate-500 font-medium">Total SKUs / Assets</div>
+          <div class="text-xl font-bold text-slate-800 mt-0.5">${totalItems}</div>
+        </div>
+        <div class="glass-card rounded-2xl p-3.5">
+          <div class="text-[11px] text-emerald-600 font-medium">Available Units</div>
+          <div class="text-xl font-bold text-emerald-700 mt-0.5">${totalAvail.toLocaleString()}</div>
+        </div>
+        <div class="glass-card rounded-2xl p-3.5">
+          <div class="text-[11px] text-rose-600 font-medium">Low Stock Alerts</div>
+          <div class="text-xl font-bold text-rose-700 mt-0.5">${lowStockCount}</div>
+        </div>
+        <div class="glass-card rounded-2xl p-3.5">
+          <div class="text-[11px] text-amber-600 font-medium">Damaged Units</div>
+          <div class="text-xl font-bold text-amber-700 mt-0.5">${totalDamaged}</div>
+        </div>
+        <div class="glass-card rounded-2xl p-3.5">
+          <div class="text-[11px] text-blue-600 font-medium">In Repair</div>
+          <div class="text-xl font-bold text-blue-700 mt-0.5">${totalInRepair}</div>
+        </div>
+      `;
+
+      const tbody = document.getElementById('stockTbody');
+      if (list.length === 0) {
+        tbody.innerHTML = '<tr><td colspan="10" class="p-8 text-center text-slate-400">No inventory or asset items match your filters.</td></tr>';
+        return;
+      }
+
+      tbody.innerHTML = list.map(eq => {
+        const eqStatus = eq.status || 'Active';
+        const isArchived = ['Inactive', 'Disposed'].includes(eqStatus);
+        const isPendingWO = eqStatus === 'Pending Write-off';
+        const isLow = isGroupLowStock(eq);
+        const repairCount = (window.IPS.repairs || []).filter(r => r.eqDocId === eq.id || r.equipmentName === eq.name).length;
+        const serials = normalizeSerialItems(eq);
+        const hasSafety = Boolean(eq.hazardNote || eq.remark || eq.safetyFileData || eq.safetyLink || serials.length > 0);
+        const displayCat = eq.type || eq.category || 'Equipment';
+        const lastDate = eq.updatedAt || eq.createdAt || '';
+        const lastUser = eq.updatedBy || eq.createdBy || '';
+
+        const serialPreview = serials.length === 0
+          ? ''
+          : serials.length <= 2
+            ? `<div class="text-[10px] font-mono text-slate-500">S/N: ${serials.map(s => s.sn).join(', ')}</div>`
+            : `<div class="text-[10px] font-mono text-indigo-600">S/N: ${serials.slice(0, 2).map(s => s.sn).join(', ')} <button type="button" onclick="viewItemSafety('${eq.id}')" class="underline font-sans">+${serials.length - 2} more</button></div>`;
+
+        return `
+          <tr class="hover:bg-slate-50/70 ${isArchived ? 'opacity-60 bg-slate-100/60' : (isLow ? 'bg-rose-50/30' : '')}">
+            <td class="p-3.5">
+              <input type="checkbox" ${selectedEqIds.has(eq.id) ? 'checked' : ''} onchange="toggleSelectOne('${eq.id}', this.checked)" />
+            </td>
+            <td class="p-3.5">
+              <div class="flex flex-wrap items-center gap-1.5">
+                <span class="font-mono text-[11px] font-bold text-indigo-600">${eq.equipmentId || eq.id.slice(0, 6)}</span>
+                ${hasSafety ? `<button type="button" onclick="viewItemSafety('${eq.id}')" class="px-1.5 py-0.2 rounded bg-amber-100 text-amber-800 hover:bg-amber-200 text-[9px] font-bold">ℹ️ Info</button>` : ''}
+                ${eqStatus === 'Disposed' ? `<span class="px-1.5 py-0.2 rounded bg-rose-200 text-rose-800 text-[9px] font-bold">DISPOSED</span>` : ''}
+                ${eqStatus === 'Inactive' ? `<span class="px-1.5 py-0.2 rounded bg-slate-200 text-slate-700 text-[9px] font-bold">ARCHIVED</span>` : ''}
+                ${isPendingWO ? `<span class="px-1.5 py-0.2 rounded bg-amber-200 text-amber-900 text-[9px] font-bold">PENDING WRITE-OFF</span>` : ''}
+                ${lastDate ? `
+                  <div class="relative group inline-flex items-center">
+                    <span class="px-1.5 py-0.5 rounded-full bg-slate-100/90 border border-slate-200/80 text-slate-500 text-[9px] font-medium cursor-help hover:bg-indigo-50 hover:text-indigo-700 hover:border-indigo-200 transition">
+                      🕒 ${lastDate.slice(0, 10)}
+                    </span>
+                    <div class="pointer-events-none opacity-0 group-hover:opacity-100 transition-opacity duration-150 absolute left-0 bottom-full mb-1.5 z-30 w-56 p-2.5 rounded-xl bg-slate-900/95 text-white text-[10px] shadow-xl backdrop-blur-sm">
+                      <div class="font-bold text-indigo-300 mb-0.5">${eq.updatedAt ? 'แก้ไขล่าสุด (Last Updated)' : 'สร้างเมื่อ (Created)'}</div>
+                      <div class="font-mono text-slate-100">${lastDate}</div>
+                      ${lastUser ? `<div class="text-slate-300 mt-0.5 truncate">โดย: ${lastUser}</div>` : ''}
+                      ${(eq.updatedAt && eq.createdAt && eq.updatedAt !== eq.createdAt) ? `<div class="text-slate-400 text-[9px] mt-1 pt-1 border-t border-slate-700/80">สร้างครั้งแรก: ${eq.createdAt}</div>` : ''}
+                    </div>
+                  </div>
+                ` : ''}
+              </div>
+              <div class="font-bold text-slate-800">${eq.name} ${eq.formula ? `<span class="text-blue-600 font-mono text-[11px]">(${eq.formula})</span>` : ''}</div>
+              ${serialPreview}
+              ${eq.productCode ? `<div class="text-[10px] font-mono text-slate-500">P/N: ${eq.productCode}</div>` : ''}
+              ${eq.remark ? `<div class="text-[10px] text-slate-500 italic mt-0.5">📝 ${eq.remark}</div>` : ''}
+              ${isLow ? `<span class="px-1.5 py-0.2 rounded bg-rose-100 text-rose-700 text-[9px] font-bold">LOW STOCK (Min: ${eq.minStock || 0})</span>` : ''}
+            </td>
+            <td class="p-3.5">
+              <div class="flex flex-wrap items-center gap-1">
+                <span class="px-2 py-0.5 rounded bg-purple-100 text-purple-700 text-[10px] font-medium">${eq.lab}</span>
+                ${eq.location ? `<span class="px-2 py-0.5 rounded bg-slate-100 text-slate-700 text-[10px] font-medium">📍 ${eq.location}</span>` : ''}
+              </div>
+              <div class="text-[10px] text-slate-400 mt-0.5">${displayCat} • ${eq.unit || 'pcs'}</div>
+            </td>
+            <td class="p-3.5 text-center font-bold text-slate-700">${eq.total || 0}</td>
+            <td class="p-3.5 text-center font-bold ${isLow ? 'text-rose-600' : 'text-emerald-600'}">${eq.available || 0}</td>
+            <td class="p-3.5 text-center text-indigo-600 font-medium">${eq.reserved || 0}</td>
+            <td class="p-3.5 text-center ${Number(eq.damaged || 0) > 0 ? 'text-amber-600 font-bold' : 'text-slate-400'}">${eq.damaged || 0}</td>
+            <td class="p-3.5 text-center ${Number(eq.inRepair || 0) > 0 ? 'text-blue-600 font-bold' : 'text-slate-400'}">${eq.inRepair || 0}</td>
+            ${isAuditMode ? `
+              <td class="p-3.5 text-center bg-amber-50/70">
+                <div class="inline-flex items-center gap-1">
+                  <input type="number" id="audit_qty_${eq.id}" min="0" value="${eq.available || 0}" class="w-16 px-2 py-1 rounded border border-amber-300 text-xs font-bold text-center bg-white" />
+                  <button type="button" onclick="reconcileAuditItem('${eq.id}')" class="px-2 py-1 rounded bg-amber-600 text-white text-[10px] font-semibold hover:bg-amber-700">Reconcile</button>
+                </div>
+              </td>
+            ` : ''}
+            <td class="p-3.5 text-right space-x-1 whitespace-nowrap">
+              ${manageOk && !isArchived ? `
+                <button type="button" onclick="openTransferModal('${eq.id}')" class="px-2 py-1 rounded-lg bg-purple-50 text-purple-700 hover:bg-purple-100 text-[11px] font-semibold" title="Transfer to another room">
+                  Transfer
+                </button>
+                <button type="button" onclick="openQuickWriteOffModal('${eq.id}')" class="px-2 py-1 rounded-lg bg-amber-50 text-amber-800 hover:bg-amber-100 text-[11px] font-semibold" title="Report damaged / request write-off with 4 photos">
+                  Write-off
+                </button>
+              ` : ''}
+              <button type="button" onclick="openServiceHistoryModal('${eq.id}')" class="px-2 py-1 rounded-lg bg-slate-100 text-slate-700 hover:bg-indigo-50 hover:text-indigo-700 text-[11px] font-medium" title="View repair & transfer history">
+                History ${repairCount > 0 ? `(${repairCount})` : ''}
+              </button>
+              <button type="button" onclick="printSingleA12Label('${eq.id}')" class="px-2 py-1 rounded-lg bg-indigo-50 text-indigo-700 hover:bg-indigo-100 text-[11px] font-medium" title="Print A-12 Sticker 34x79mm">
+                Label
+              </button>
+              ${manageOk ? `
+                <button type="button" onclick="openEquipmentModal('${eq.id}')" class="px-2 py-1 rounded-lg bg-blue-50 text-blue-700 hover:bg-blue-100 text-[11px] font-medium">Edit</button>
+                <button type="button" onclick="handleSafeDeleteItem('${eq.id}')" class="px-2 py-1 rounded-lg bg-rose-50 text-rose-600 hover:bg-rose-100 text-[11px] font-semibold" title="Archive or safely delete item">
+                  Del
+                </button>
+              ` : ''}
+            </td>
+          </tr>
+        `;
+      }).join('');
+    }
+
+    // ==================== 1. PHYSICAL STOCK AUDIT RECONCILE ====================
+    async function reconcileAuditItem(eqId) {
+      const eq = (window.IPS.equipments || []).find(e => e.id === eqId);
+      if (!eq) return;
+
+      const countedAvail = Number(document.getElementById(`audit_qty_${eqId}`).value);
+      const systemAvail = Number(eq.available || 0);
+      const diff = countedAvail - systemAvail;
+
+      if (diff === 0) {
+        return Swal.fire({ toast: true, position: 'top-end', icon: 'info', title: 'No variance — stock matches system!', showConfirmButton: false, timer: 1800 });
+      }
+
+      const { value: auditNote } = await Swal.fire({
+        title: `Reconcile Stock Variance: ${eq.name}`,
+        html: `
+          <div class="text-left text-xs space-y-2">
+            <p>System Available: <b>${systemAvail}</b> → Actual Counted: <b>${countedAvail}</b> (Variance: <b class="${diff < 0 ? 'text-rose-600' : 'text-emerald-600'}">${diff > 0 ? '+' + diff : diff}</b>)</p>
+            <input id="swalAuditReason" class="w-full px-3 py-2 rounded-lg border border-slate-200 mt-2" placeholder="Audit reason (e.g., Semester 2 Physical Count / Found extra unit)" />
+          </div>
+        `,
+        showCancelButton: true,
+        confirmButtonText: 'Confirm Adjustment',
+        preConfirm: () => document.getElementById('swalAuditReason').value.trim() || 'Physical Stock Audit Adjustment'
+      });
+
+      if (!auditNote) return;
+
+      const newTotal = Math.max(0, Number(eq.total || 0) + diff);
+      await db.collection('equipments').doc(eq.id).update({
+        total: newTotal,
+        available: countedAvail,
+        updatedAt: getFormattedNow(),
+        updatedBy: getCurrentEditorName()
+      });
+
+      await addStockMovement(
+        eq.equipmentId || '',
+        eq.name,
+        eq.lab,
+        'Stock Audit',
+        diff,
+        `Audit (${systemAvail} -> ${countedAvail}): ${auditNote}`
+      );
+
+      Swal.fire('Reconciled', `${eq.name} updated to ${countedAvail} available.`, 'success');
+    }
+
+    // ==================== 2. PRINT STICKER LABELS A-12 (34 x 79 MM) ====================
+    function printSingleA12Label(eqId) {
+      const eq = (window.IPS.equipments || []).find(e => e.id === eqId);
+      if (eq) generateA12PrintWindow([eq]);
+    }
+
+    function openPrintLabelsModal() {
+      const items = selectedEqIds.size > 0
+        ? (window.IPS.equipments || []).filter(e => selectedEqIds.has(e.id))
+        : getFilteredEquipments();
+
+      if (items.length === 0) {
+        return Swal.fire('No Items', 'Please select at least one item to print labels.', 'warning');
+      }
+      generateA12PrintWindow(items);
+    }
+
+    function generateA12PrintWindow(items) {
+      const win = window.open('', '_blank', 'width=900,height=700');
+      const labelsHtml = items.map(eq => {
+        const fullCode = eq.equipmentId || eq.id.slice(0, 8).toUpperCase();
+        const permanentCoreCode = getCoreAssetId(fullCode);
+        const qrData = encodeURIComponent(`IPS|${eq.id}|${permanentCoreCode}|${eq.name}`);
+        const qrUrl = `https://api.qrserver.com/v1/create-qr-code/?size=120x120&data=${qrData}`;
+        return `
+          <div class="label-box">
+            <img src="${qrUrl}" class="qr-img" alt="QR" />
+            <div class="info">
+              <div class="school">IPS ASSET SYSTEM</div>
+              <div class="code">${permanentCoreCode}</div>
+              <div class="name">${eq.name}</div>
+              <div class="room">Room: ${eq.lab}${eq.location ? ` (${eq.location})` : ''}</div>
+            </div>
+          </div>
+        `;
+      }).join('');
+
+      win.document.write(`
+        <!DOCTYPE html>
+        <html>
+        <head>
+          <title>Print Asset Labels (A-12: 34mm x 79mm)</title>
+          <style>
+            @page { margin: 8mm; }
+            body { font-family: Arial, sans-serif; margin: 0; padding: 10px; background: #f8fafc; }
+            .toolbar { background: #1e293b; color: #fff; padding: 10px 16px; border-radius: 8px; margin-bottom: 14px; display: flex; justify-content: space-between; align-items: center; font-size: 13px; }
+            .toolbar button { background: #4f46e5; color: #fff; border: none; padding: 7px 14px; border-radius: 6px; font-weight: bold; cursor: pointer; }
+            .sheet { display: flex; flex-wrap: wrap; gap: 4mm; }
+            .label-box {
+              width: 79mm;
+              height: 34mm;
+              box-sizing: border-box;
+              border: 1px dashed #94a3b8;
+              background: #fff;
+              border-radius: 2mm;
+              padding: 2.5mm 3mm;
+              display: flex;
+              align-items: center;
+              gap: 3mm;
+              page-break-inside: avoid;
+            }
+            .qr-img { width: 25mm; height: 25mm; flex-shrink: 0; }
+            .info { overflow: hidden; line-height: 1.25; }
+            .school { font-size: 7pt; font-weight: bold; color: #4f46e5; letter-spacing: 0.4px; }
+            .code { font-size: 11.5pt; font-weight: 800; font-family: monospace; color: #0f172a; margin: 1px 0; }
+            .name { font-size: 8.5pt; font-weight: bold; color: #1e293b; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+            .room { font-size: 7.5pt; color: #475569; margin-top: 2px; }
+            @media print {
+              body { background: #fff; padding: 0; }
+              .toolbar { display: none; }
+              .label-box { border: 0.2mm solid #e2e8f0; }
+            }
+          </style>
+        </head>
+        <body>
+          <div class="toolbar">
+            <span><b>Sticker Size: A-12 (34mm x 79mm)</b> • Total Labels: ${items.length}</span>
+            <button onclick="window.print()">Print Labels Now</button>
+          </div>
+          <div class="sheet">${labelsHtml}</div>
+        </body>
+        </html>
+      `);
+      win.document.close();
+    }
+
+    // ==================== 3. SERVICE, TRANSFER & REPAIR HISTORY MODAL ====================
+    function openServiceHistoryModal(eqId) {
+      const eq = (window.IPS.equipments || []).find(e => e.id === eqId);
+      if (!eq) return;
+
+      const coreId = getCoreAssetId(eq.equipmentId || '');
+      document.getElementById('historyModalMeta').innerText = `${eq.equipmentId || ''} | ${eq.name} (${eq.lab}${eq.location ? ' • ' + eq.location : ''})${eq.serialNumber ? ' • S/N: ' + eq.serialNumber : ''}${eq.productCode ? ' • P/N: ' + eq.productCode : ''}${eq.updatedAt ? ' • Last Updated: ' + eq.updatedAt : ''}`;
+
+      const repairs = (window.IPS.repairs || []).filter(r => r.eqDocId === eq.id || (r.equipmentName === eq.name && r.lab === eq.lab));
+      const totalRepairCost = repairs.reduce((s, r) => s + Number(r.cost || 0), 0);
+
+      const moves = (window.IPS.movements || []).filter(m =>
+        (coreId && String(m.equipmentId || '').startsWith(coreId)) ||
+        (m.equipmentName === eq.name && m.lab === eq.lab)
+      ).slice(-25).reverse();
+
+      document.getElementById('historySummaryBox').innerHTML = `
+        <div class="grid grid-cols-3 gap-3 text-xs">
+          <div class="p-3 rounded-xl bg-blue-50 border border-blue-100">
+            <div class="text-blue-600 font-medium">Total Repair / Write-off Tickets</div>
+            <div class="text-lg font-bold text-blue-900 mt-0.5">${repairs.length} time(s)</div>
+          </div>
+          <div class="p-3 rounded-xl bg-amber-50 border border-amber-100">
+            <div class="text-amber-700 font-medium">Cumulative Repair Cost</div>
+            <div class="text-lg font-bold text-amber-900 mt-0.5">${totalRepairCost.toLocaleString()} THB</div>
+          </div>
+          <div class="p-3 rounded-xl bg-slate-50 border border-slate-200">
+            <div class="text-slate-500 font-medium">Currently In Repair</div>
+            <div class="text-lg font-bold text-slate-800 mt-0.5">${eq.inRepair || 0} ${eq.unit || 'pcs'}</div>
+          </div>
+        </div>
+      `;
+
+      let html = '<div class="text-xs font-bold text-slate-700 mt-2">Repair & Write-off Records</div>';
+      if (repairs.length === 0) {
+        html += '<div class="p-3 rounded-xl bg-slate-50 text-xs text-slate-400">No repair or disposal tickets recorded for this item.</div>';
+      } else {
+        html += repairs.map(r => `
+          <div class="p-3 rounded-xl border border-slate-200 bg-white text-xs flex justify-between items-center">
+            <div>
+              <b class="text-indigo-700">${r.id}</b> (${r.sentDate}) ${r.serialNumber ? `<span class="font-mono text-slate-600">[S/N: ${r.serialNumber}]</span>` : ''} — ${r.issue}
+              <div class="text-[11px] text-slate-400">Vendor: ${r.vendor || 'Internal'} • Cost: ${Number(r.cost || 0).toLocaleString()} THB</div>
+            </div>
+            <span class="px-2 py-0.5 rounded-full bg-slate-100 font-semibold text-[10px]">${r.status}</span>
+          </div>
+        `).join('');
+      }
+
+      html += '<div class="text-xs font-bold text-slate-700 mt-4">Edit, Transfer, Audit & Stock Movement Log</div>';
+      if (moves.length === 0) {
+        html += '<div class="p-3 rounded-xl bg-slate-50 text-xs text-slate-400">No movements logged yet.</div>';
+      } else {
+        html += moves.map(m => `
+          <div class="p-2.5 rounded-lg bg-slate-50 border border-slate-100 text-[11px] flex justify-between gap-2">
+            <span><b>[${m.action}]</b> (${m.lab}) ${m.note} <span class="text-slate-400">by ${m.staff}</span></span>
+            <span class="font-mono text-slate-500 shrink-0">${m.date}</span>
+          </div>
+        `).join('');
+      }
+
+      document.getElementById('historyTimelineContainer').innerHTML = html;
+      const modal = document.getElementById('historyModal');
+      modal.classList.remove('hidden');
+      modal.classList.add('flex');
+      if (window.lucide) lucide.createIcons();
+    }
+
+    // ==================== ADD / EDIT EQUIPMENT & ASSET ====================
+    function openEquipmentModal(eqId = null) {
+      populateFilters();
+      document.getElementById('eqForm').reset();
+      document.getElementById('eqDocId').value = eqId || '';
+      modalSerialList = [];
+
+      const badgeEl = document.getElementById('existingSafetyBadge');
+      badgeEl.classList.add('hidden');
+      badgeEl.innerText = '';
+
+      const updatedBadge = document.getElementById('eqLastUpdatedBadge');
+      updatedBadge.classList.add('hidden');
+      updatedBadge.innerText = '';
+
+      if (eqId) {
+        const eq = (window.IPS.equipments || []).find(e => e.id === eqId);
+        if (eq) {
+          document.getElementById('eqModalTitle').innerText = 'Edit Asset / Equipment / Chemical';
+          if (eq.updatedAt || eq.createdAt) {
+            updatedBadge.innerText = eq.updatedAt
+              ? `🕒 Last updated: ${eq.updatedAt}${eq.updatedBy ? ` by ${eq.updatedBy}` : ''}`
+              : `🕒 Created: ${eq.createdAt}${eq.createdBy ? ` by ${eq.createdBy}` : ''}`;
+            updatedBadge.classList.remove('hidden');
+          }
+
+          const catVal = eq.type || eq.category || 'Equipment';
+          document.getElementById('eqType').value = catVal;
+          document.getElementById('eqLab').value = eq.lab;
+          document.getElementById('eqCode').value = eq.equipmentId || generateGlobalCategoryAssetCode(catVal, eq.lab);
+          document.getElementById('eqName').value = eq.name || '';
+          document.getElementById('eqLocation').value = eq.location || '';
+          document.getElementById('eqFormula').value = eq.formula || '';
+          modalSerialList = normalizeSerialItems(eq);
+          document.getElementById('eqProductCode').value = eq.productCode || '';
+          document.getElementById('eqUnit').value = eq.unit || 'pcs';
+          document.getElementById('eqTotal').value = eq.total || 0;
+          document.getElementById('eqMinStock').value = eq.minStock || 1;
+          document.getElementById('eqExpiry').value = eq.expiryDate || '';
+          document.getElementById('eqSupplier').value = eq.supplier || '';
+          document.getElementById('eqHazardNote').value = eq.hazardNote || '';
+          document.getElementById('eqSafetyLink').value = eq.safetyLink || '';
+          document.getElementById('eqRemark').value = eq.remark || '';
+
+          if (eq.safetyFileName) {
+            badgeEl.innerText = `✓ Existing File Attached: ${eq.safetyFileName} (Upload a new file to replace)`;
+            badgeEl.classList.remove('hidden');
+          }
+        }
+      } else {
+        document.getElementById('eqModalTitle').innerText = 'Add New Asset / Equipment / Chemical';
+        const defaultCat = document.getElementById('eqType').value;
+        const defaultRoom = document.getElementById('eqLab').value;
+        document.getElementById('eqCode').value = generateGlobalCategoryAssetCode(defaultCat, defaultRoom);
+      }
+
+      renderSerialTagsInModal();
+      const m = document.getElementById('eqModal');
+      m.classList.remove('hidden');
+      m.classList.add('flex');
+      if (window.lucide) lucide.createIcons();
+    }
+
+    document.getElementById('eqForm').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      try {
+        // Also capture any typed S/N left in the single input box before saving
+        const pendingSn = document.getElementById('eqSingleSerialInput').value.trim();
+        if (pendingSn) {
+          addSerialTagToModal(pendingSn);
+          document.getElementById('eqSingleSerialInput').value = '';
+        }
+
+        const docId = document.getElementById('eqDocId').value;
+        const total = Number(document.getElementById('eqTotal').value || 0);
+        const safetyFileInput = document.getElementById('eqSafetyFile');
+        const safetyFile = safetyFileInput.files && safetyFileInput.files[0];
+        const parsedSafetyFile = await readFileAsBase64(safetyFile);
+        const nowStr = getFormattedNow();
+        const editorStr = getCurrentEditorName();
+        const serialSummary = modalSerialList.map(x => x.sn).join(', ');
+
+        const payload = {
+          equipmentId: document.getElementById('eqCode').value.trim(),
+          lab: document.getElementById('eqLab').value,
+          name: document.getElementById('eqName').value.trim(),
+          location: document.getElementById('eqLocation').value.trim(),
+          formula: document.getElementById('eqFormula').value.trim(),
+          serialNumber: serialSummary,
+          serialItems: modalSerialList,
+          productCode: document.getElementById('eqProductCode').value.trim(),
+          type: document.getElementById('eqType').value,
+          unit: document.getElementById('eqUnit').value.trim(),
+          total,
+          minStock: Number(document.getElementById('eqMinStock').value || 0),
+          expiryDate: document.getElementById('eqExpiry').value,
+          supplier: document.getElementById('eqSupplier').value.trim(),
+          hazardNote: document.getElementById('eqHazardNote').value.trim(),
+          safetyLink: document.getElementById('eqSafetyLink').value.trim(),
+          remark: document.getElementById('eqRemark').value.trim(),
+          updatedAt: nowStr,
+          updatedBy: editorStr,
+          status: 'Active'
+        };
+
+        if (parsedSafetyFile) {
+          payload.safetyFileName = parsedSafetyFile.fileName;
+          payload.safetyFileData = parsedSafetyFile.fileData;
+        }
+
+        if (docId) {
+          const existing = (window.IPS.equipments || []).find(x => x.id === docId);
+          const diff = total - Number(existing.total || 0);
+          payload.available = Math.max(0, Number(existing.available || 0) + diff);
+          await db.collection('equipments').doc(docId).update(payload);
+
+          const changes = [];
+          if ((existing.name || '') !== payload.name) changes.push(`Name: "${existing.name || ''}" → "${payload.name}"`);
+          if ((existing.lab || '') !== payload.lab) changes.push(`Room: ${existing.lab} → ${payload.lab}`);
+          if ((existing.location || '') !== payload.location) changes.push(`Location: "${existing.location || '-'}" → "${payload.location || '-'}"`);
+          if (Number(existing.total || 0) !== total) changes.push(`Total: ${existing.total || 0} → ${total}`);
+          if ((existing.serialNumber || '') !== payload.serialNumber) changes.push(`S/N: "${existing.serialNumber || '-'}" → "${payload.serialNumber || '-'}"`);
+          if ((existing.productCode || '') !== payload.productCode) changes.push(`P/N: "${existing.productCode || '-'}" → "${payload.productCode || '-'}"`);
+          if ((existing.expiryDate || '') !== payload.expiryDate) changes.push(`Expiry: "${existing.expiryDate || '-'}" → "${payload.expiryDate || '-'}"`);
+          if ((existing.remark || '') !== payload.remark) changes.push(`Note/Remark: "${existing.remark || '-'}" → "${payload.remark || '-'}"`);
+
+          await addStockMovement(
+            payload.equipmentId,
+            payload.name,
+            payload.lab,
+            'Item Edited',
+            diff,
+            changes.length > 0 ? `Updated (${changes.join(', ')})` : 'Updated item details'
+          );
+        } else {
+          payload.available = total;
+          payload.reserved = 0;
+          payload.damaged = 0;
+          payload.inRepair = 0;
+          payload.createdAt = nowStr;
+          payload.createdBy = editorStr;
+          await db.collection('equipments').add(payload);
+          await addStockMovement(payload.equipmentId, payload.name, payload.lab, 'Initial Stock', total, 'Added new asset/item to registry');
+        }
+
+        closeModal('eqModal');
+        Swal.fire('Saved', `Item ${payload.equipmentId} saved to registry.`, 'success');
+      } catch (err) {
+        Swal.fire('Attachment Error', err.message, 'warning');
+      }
+    });
+
+    function exportStockCSV() {
+      const today = new Date().toISOString().slice(0, 10);
+      const headers = ['Asset ID', 'Core ID', 'Name', 'Formula/Model', 'Serial Numbers', 'Product Code', 'Room', 'Storage Location', 'Category', 'Status', 'Unit', 'Total', 'Available', 'Reserved', 'Damaged', 'In Repair', 'Min Stock', 'Expiry Date', 'Supplier', 'Handling Note', 'Note or Remark', 'Last Updated', 'Updated By'];
+      const rows = getFilteredEquipments().map(e => {
+        const snList = normalizeSerialItems(e).map(s => `${s.sn}(${s.status})`).join('; ');
+        return [
+          e.equipmentId || '', getCoreAssetId(e.equipmentId || ''), e.name, e.formula || '', snList || e.serialNumber || '', e.productCode || '', e.lab, e.location || '', e.type || e.category || 'Equipment', e.status || 'Active', e.unit || 'pcs',
+          e.total || 0, e.available || 0, e.reserved || 0, e.damaged || 0, e.inRepair || 0,
+          e.minStock || 0, e.expiryDate || '', e.supplier || '', e.hazardNote || '', e.remark || '', e.updatedAt || e.createdAt || '', e.updatedBy || e.createdBy || ''
+        ];
+      });
+      exportDataToCSV(`IPS_Assets_${today}.csv`, headers, rows);
+    }
+
+    function closeModal(id) {
+      const m = document.getElementById(id);
+      if (m) {
+        m.classList.add('hidden');
+        m.classList.remove('flex');
+      }
+    }
+  </script>
+</body>
+</html>
