@@ -1,0 +1,571 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>IPS Asset System | MA & PM Schedule</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <script src="https://cdn.jsdelivr.net/npm/sweetalert2@11"></script>
+  <script src="https://unpkg.com/lucide@latest"></script>
+  <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
+  <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-auth-compat.js"></script>
+  <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore-compat.js"></script>
+  <style>
+    body { font-family: 'Inter', sans-serif; background: linear-gradient(135deg, #f0f4ff 0%, #f5f3ff 50%, #eef2ff 100%); min-height: 100vh; }
+    .glass-card { background: rgba(255, 255, 255, 0.9); backdrop-filter: blur(12px); border: 1px solid rgba(255, 255, 255, 0.7); box-shadow: 0 10px 25px -5px rgba(79, 70, 229, 0.08); }
+  </style>
+</head>
+<body class="text-slate-800 antialiased">
+
+  <div class="min-h-screen flex flex-col lg:flex-row">
+    <aside id="sharedSidebar" class="bg-white/95 border-r border-slate-200/80 w-full lg:w-64 flex-shrink-0 flex flex-col justify-between"></aside>
+    <main class="flex-1 p-4 md:p-8 space-y-6">
+      <div id="sharedHeader" class="flex flex-col sm:flex-row sm:items-center justify-between gap-4"></div>
+
+      <!-- MA COUNTDOWN ALERT BANNER (90 / 60 / 30 / 15 / 7 DAYS) -->
+      <div id="maAlertBanner" class="hidden glass-card rounded-2xl p-4 border-l-4 border-l-orange-500 bg-orange-50/60">
+        <div class="flex items-center gap-2 text-xs font-bold text-orange-900 mb-1.5">
+          <i data-lucide="bell-ring" class="w-4 h-4"></i> MA Contract & Preventive Maintenance Countdown Alerts (90 / 60 / 30 / 15 / 7 Days)
+        </div>
+        <div id="maAlertList" class="text-xs text-orange-950 space-y-1"></div>
+      </div>
+
+      <!-- FILTER & ACTION BAR -->
+      <div class="flex flex-wrap items-center justify-between gap-3">
+        <div class="flex flex-wrap gap-1.5 bg-white/80 p-1.5 rounded-2xl border border-slate-200/70">
+          <button onclick="maFilter='All'; renderMATable();" class="ma-btn px-3 py-1.5 rounded-xl text-xs font-medium bg-emerald-600 text-white" data-st="All">All MA Contracts</button>
+          <button onclick="maFilter='ExpiringSoon'; renderMATable();" class="ma-btn px-3 py-1.5 rounded-xl text-xs font-medium text-slate-600 hover:bg-slate-100" data-st="ExpiringSoon">Due / Expiring (&le; 90d)</button>
+          <button onclick="maFilter='Active'; renderMATable();" class="ma-btn px-3 py-1.5 rounded-xl text-xs font-medium text-slate-600 hover:bg-slate-100" data-st="Active">Active</button>
+          <button onclick="maFilter='Expired'; renderMATable();" class="ma-btn px-3 py-1.5 rounded-xl text-xs font-medium text-slate-600 hover:bg-slate-100" data-st="Expired">Expired</button>
+        </div>
+
+        <div class="flex flex-wrap items-center gap-2">
+          <input type="text" id="maSearchInput" onkeyup="renderMATable()" placeholder="Search MA ID, System, Vendor..." class="px-3.5 py-2 rounded-xl border border-slate-200 bg-white text-xs w-56" />
+          <button onclick="exportMACSV()" class="px-3.5 py-2 rounded-xl bg-white border border-slate-200 text-xs font-medium text-slate-700 hover:bg-slate-50 flex items-center gap-1.5 shadow-sm">
+            <i data-lucide="download" class="w-3.5 h-3.5 text-emerald-600"></i> Export CSV
+          </button>
+          <button onclick="openMAModal()" class="px-4 py-2 rounded-xl bg-gradient-to-r from-emerald-600 to-teal-600 text-white text-xs font-medium shadow hover:opacity-95 flex items-center gap-1.5">
+            <i data-lucide="plus" class="w-4 h-4"></i> New MA / PM Contract
+          </button>
+        </div>
+      </div>
+
+      <!-- MA CONTRACTS TABLE -->
+      <div class="glass-card rounded-2xl overflow-hidden">
+        <div class="overflow-x-auto">
+          <table class="w-full text-left border-collapse">
+            <thead>
+              <tr class="bg-slate-50/90 border-b border-slate-200 text-[11px] font-semibold text-slate-500 uppercase">
+                <th class="p-3.5">MA ID & Drive Folder</th>
+                <th class="p-3.5">Equipment / System & Room</th>
+                <th class="p-3.5">Vendor & Contract No.</th>
+                <th class="p-3.5">Contract End / Next PM</th>
+                <th class="p-3.5">Countdown Alert</th>
+                <th class="p-3.5 text-right">Docs & Actions</th>
+              </tr>
+            </thead>
+            <tbody id="maTbody" class="divide-y divide-slate-100 text-xs"></tbody>
+          </table>
+        </div>
+      </div>
+    </main>
+  </div>
+
+  <!-- MODAL 1: CREATE MA CONTRACT -->
+  <div id="maModal" class="fixed inset-0 bg-slate-900/50 backdrop-blur-sm hidden items-center justify-center z-50 p-4">
+    <div class="bg-white rounded-2xl w-full max-w-xl max-h-[92vh] overflow-y-auto p-6 shadow-2xl">
+      <div class="flex items-center justify-between pb-4 border-b border-slate-100">
+        <h3 class="text-lg font-bold text-slate-800">Add MA Contract / PM Schedule</h3>
+        <button onclick="closeModal('maModal')" class="text-slate-400 hover:text-slate-600"><i data-lucide="x" class="w-5 h-5"></i></button>
+      </div>
+      <form id="maForm" class="mt-4 space-y-3.5">
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div>
+            <label class="block text-xs font-medium text-slate-600 mb-1">Equipment / System Name *</label>
+            <input type="text" id="maTitle" required placeholder="e.g., Fume Hoods & Analytical Balances" class="w-full px-3 py-2 rounded-xl border border-slate-200 text-xs" />
+          </div>
+          <div>
+            <label class="block text-xs font-medium text-slate-600 mb-1">Laboratory / Room *</label>
+            <select id="maLab" required class="w-full px-3 py-2 rounded-xl border border-slate-200 text-xs bg-white"></select>
+          </div>
+          <div>
+            <label class="block text-xs font-medium text-slate-600 mb-1">MA Vendor / Contractor *</label>
+            <input type="text" id="maVendor" required placeholder="e.g., ScienceTech Service Co., Ltd." class="w-full px-3 py-2 rounded-xl border border-slate-200 text-xs" />
+          </div>
+          <div>
+            <label class="block text-xs font-medium text-slate-600 mb-1">Contract / Quotation No.</label>
+            <input type="text" id="maContractNo" placeholder="e.g., MA-2026-089" class="w-full px-3 py-2 rounded-xl border border-slate-200 text-xs" />
+          </div>
+          <div>
+            <label class="block text-xs font-medium text-slate-600 mb-1">Contract Start Date *</label>
+            <input type="date" id="maStartDate" required class="w-full px-3 py-2 rounded-xl border border-slate-200 text-xs" />
+          </div>
+          <div>
+            <label class="block text-xs font-medium text-slate-600 mb-1">Contract Expiry / Next Due Date *</label>
+            <input type="date" id="maEndDate" required class="w-full px-3 py-2 rounded-xl border border-slate-200 text-xs" />
+          </div>
+          <div>
+            <label class="block text-xs font-medium text-slate-600 mb-1">Annual / Contract Value (THB)</label>
+            <input type="number" id="maCost" min="0" step="0.01" placeholder="0.00" class="w-full px-3 py-2 rounded-xl border border-slate-200 text-xs" />
+          </div>
+          <div>
+            <label class="block text-xs font-medium text-slate-600 mb-1">PM Frequency (Months)</label>
+            <select id="maInterval" class="w-full px-3 py-2 rounded-xl border border-slate-200 text-xs bg-white">
+              <option value="3">Every 3 Months (Quarterly)</option>
+              <option value="6" selected>Every 6 Months (Semi-Annual)</option>
+              <option value="12">Every 12 Months (Annual)</option>
+            </select>
+          </div>
+        </div>
+        <div>
+          <label class="block text-xs font-medium text-slate-600 mb-1">Main Google Drive Folder Link (03_MA_Contracts)</label>
+          <input type="url" id="maDriveFolder" placeholder="https://drive.google.com/drive/folders/..." class="w-full px-3 py-2 rounded-xl border border-slate-200 text-xs" />
+        </div>
+        <div>
+          <label class="block text-xs font-medium text-slate-600 mb-1">Scope of Service / Notes</label>
+          <input type="text" id="maNotes" placeholder="e.g., Includes 2 calibration visits/year + emergency callout" class="w-full px-3 py-2 rounded-xl border border-slate-200 text-xs" />
+        </div>
+        <div class="flex justify-end gap-2 pt-3 border-t border-slate-100">
+          <button type="button" onclick="closeModal('maModal')" class="px-4 py-2 rounded-xl text-xs text-slate-600 hover:bg-slate-100">Cancel</button>
+          <button type="submit" class="px-5 py-2 rounded-xl text-xs font-semibold bg-emerald-600 text-white hover:bg-emerald-700">Save MA Schedule</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- MODAL 2: MULTI-VERSION DOCUMENT FOLDER (MA) -->
+  <div id="folderDocsModal" class="fixed inset-0 bg-slate-900/50 backdrop-blur-sm hidden items-center justify-center z-50 p-4">
+    <div class="bg-white rounded-2xl w-full max-w-2xl max-h-[90vh] overflow-y-auto p-6 shadow-2xl">
+      <div class="flex items-center justify-between pb-4 border-b border-slate-100">
+        <div>
+          <h3 class="text-lg font-bold text-slate-800 flex items-center gap-2">
+            <i data-lucide="folder-open" class="w-5 h-5 text-emerald-600"></i> MA Contract Document Folder
+          </h3>
+          <p id="folderModalMeta" class="text-xs text-slate-500 mt-0.5"></p>
+        </div>
+        <button onclick="closeModal('folderDocsModal')" class="text-slate-400 hover:text-slate-600"><i data-lucide="x" class="w-5 h-5"></i></button>
+      </div>
+
+      <div class="mt-3 p-3 rounded-xl bg-slate-50 border border-slate-200 flex flex-wrap items-center justify-between gap-2 text-xs">
+        <div>
+          <span class="text-[10px] font-semibold text-slate-400 uppercase block">Standard Google Drive Folder Name</span>
+          <code id="recommendedFolderCode" class="font-mono font-bold text-emerald-700"></code>
+        </div>
+        <button type="button" onclick="copyRecommendedFolder()" class="px-2.5 py-1 rounded-lg bg-white border border-slate-200 text-[11px] font-medium text-slate-700 hover:bg-slate-100">
+          Copy Folder Name
+        </button>
+      </div>
+
+      <div class="mt-4">
+        <div class="text-xs font-semibold text-slate-700 mb-2">Attached Document Versions (Chronological)</div>
+        <div id="folderDocsList" class="space-y-2"></div>
+      </div>
+
+      <form id="folderAddDocForm" class="mt-5 p-4 rounded-xl bg-emerald-50/60 border border-emerald-100 space-y-3">
+        <div class="text-xs font-bold text-emerald-900 flex items-center gap-1.5">
+          <i data-lucide="file-plus" class="w-4 h-4 text-emerald-600"></i> Attach New Document Version
+        </div>
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div>
+            <label class="block text-[11px] font-medium text-slate-600 mb-1">Document Version / Type *</label>
+            <select id="docVersionType" class="w-full px-3 py-1.5 rounded-lg border border-slate-200 bg-white text-xs">
+              <option value="Quotation Rev.1">1. Quotation Rev.1 (Initial Quote)</option>
+              <option value="Quotation Rev.2 (Revised)">2. Quotation Rev.2 (Revised Quote)</option>
+              <option value="Signed MA Contract">3. Signed MA Contract (Official)</option>
+              <option value="PM Service / Calibration Report">4. PM Service / Calibration Report</option>
+              <option value="Tax Invoice / Receipt">5. Tax Invoice / Receipt</option>
+              <option value="Other Document">6. Other Supporting Document</option>
+            </select>
+          </div>
+          <div>
+            <label class="block text-[11px] font-medium text-slate-600 mb-1">Custom Note / Label (Optional)</label>
+            <input type="text" id="docCustomLabel" placeholder="e.g., Final negotiated price 18,500 THB" class="w-full px-3 py-1.5 rounded-lg border border-slate-200 bg-white text-xs" />
+          </div>
+        </div>
+        <div>
+          <label class="block text-[11px] font-medium text-slate-600 mb-1">Google Drive File / Folder Link</label>
+          <input type="url" id="docExternalLink" placeholder="https://drive.google.com/..." class="w-full px-3 py-1.5 rounded-lg border border-slate-200 bg-white text-xs" />
+        </div>
+        <div>
+          <label class="block text-[11px] font-medium text-slate-600 mb-1">Or Upload Small File (&lt; 450 KB)</label>
+          <input type="file" id="docBinaryFile" accept=".pdf,image/*" class="w-full text-xs text-slate-600 file:mr-3 file:py-1 file:px-3 file:rounded-lg file:border-0 file:text-xs file:font-medium file:bg-white file:text-emerald-700 hover:file:bg-emerald-50" />
+        </div>
+        <div class="flex justify-end">
+          <button type="submit" class="px-4 py-2 rounded-xl text-xs font-semibold bg-emerald-600 text-white hover:bg-emerald-700 shadow-sm">
+            + Save Document Version
+          </button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <script src="firebase-core.js"></script>
+  <script>
+    let maFilter = 'All';
+    let activeFolderDocId = null;
+
+    initIPSPage({
+      activePage: 'ma',
+      title: 'MA & Preventive Maintenance Schedule',
+      subtitle: 'Track annual maintenance agreements, calibration intervals, and 90/60/30/15/7-day renewal alerts',
+      allowedRoles: ['Lab Staff', 'Admin', 'Super Admin'],
+      onReady: () => {
+        populateLabDropdown();
+        renderMATable();
+      }
+    });
+
+    function populateLabDropdown() {
+      const allLabs = getAllLabNames();
+      document.getElementById('maLab').innerHTML = allLabs.map(l => `<option value="${l}">${l}</option>`).join('');
+    }
+
+    function closeModal(id) {
+      const m = document.getElementById(id);
+      if (m) {
+        m.classList.add('hidden');
+        m.classList.remove('flex');
+      }
+    }
+
+    function getMACountdownBadge(daysLeft) {
+      if (daysLeft === null) return '<span class="text-slate-400">-</span>';
+      if (daysLeft < 0) return `<span class="px-2 py-0.5 rounded bg-rose-600 text-white font-bold text-[10px]">EXPIRED (${Math.abs(daysLeft)}d ago)</span>`;
+      if (daysLeft <= 7) return `<span class="px-2 py-0.5 rounded bg-rose-100 text-rose-800 font-bold text-[10px] animate-pulse">🚨 ${daysLeft}d left (&le;7d Critical)</span>`;
+      if (daysLeft <= 15) return `<span class="px-2 py-0.5 rounded bg-orange-100 text-orange-800 font-bold text-[10px]">⚠️ ${daysLeft}d left (&le;15d Urgent)</span>`;
+      if (daysLeft <= 30) return `<span class="px-2 py-0.5 rounded bg-amber-100 text-amber-800 font-semibold text-[10px]">🔔 ${daysLeft}d left (&le;30d Notice)</span>`;
+      if (daysLeft <= 60) return `<span class="px-2 py-0.5 rounded bg-yellow-100 text-yellow-800 font-medium text-[10px]">📅 ${daysLeft}d left (&le;60d Plan)</span>`;
+      if (daysLeft <= 90) return `<span class="px-2 py-0.5 rounded bg-blue-100 text-blue-800 font-medium text-[10px]">ℹ️ ${daysLeft}d left (&le;90d Early)</span>`;
+      return `<span class="px-2 py-0.5 rounded bg-emerald-100 text-emerald-700 font-medium text-[10px]">✓ ${daysLeft} days remaining</span>`;
+    }
+
+    function renderMATable() {
+      document.querySelectorAll('.ma-btn').forEach(btn => {
+        if (btn.dataset.st === maFilter) {
+          btn.classList.add('bg-emerald-600', 'text-white');
+          btn.classList.remove('text-slate-600');
+        } else {
+          btn.classList.remove('bg-emerald-600', 'text-white');
+          btn.classList.add('text-slate-600');
+        }
+      });
+
+      const allowedLabs = getUserAllowedLabs(window.IPS.user);
+      const q = String(document.getElementById('maSearchInput').value || '').toLowerCase();
+      const allMAs = Array.isArray(window.IPS.maSchedules) ? window.IPS.maSchedules : [];
+
+      const dueAlerts = allMAs.filter(m => {
+        if (!allowedLabs.includes(m.lab)) return false;
+        const dLeft = getDaysRemaining(m.endDate);
+        return dLeft !== null && dLeft <= 90;
+      });
+
+      const maAlertBanner = document.getElementById('maAlertBanner');
+      if (dueAlerts.length > 0) {
+        maAlertBanner.classList.remove('hidden');
+        document.getElementById('maAlertList').innerHTML = dueAlerts.map(m => {
+          const dLeft = getDaysRemaining(m.endDate);
+          const msg = dLeft < 0 ? `EXPIRED ${Math.abs(dLeft)} days ago` : `Expires in ${dLeft} days (${m.endDate})`;
+          return `<div>• <b>${m.id}</b> — ${m.title} (${m.lab}): <b>${msg}</b> • Vendor: ${m.vendor}</div>`;
+        }).join('');
+      } else {
+        maAlertBanner.classList.add('hidden');
+      }
+
+      const list = allMAs.filter(m => {
+        const labOk = allowedLabs.includes(m.lab);
+        const dLeft = getDaysRemaining(m.endDate);
+        let stOk = true;
+        if (maFilter === 'ExpiringSoon') stOk = dLeft !== null && dLeft >= 0 && dLeft <= 90;
+        else if (maFilter === 'Active') stOk = dLeft === null || dLeft > 0;
+        else if (maFilter === 'Expired') stOk = dLeft !== null && dLeft < 0;
+
+        const searchOk = !q ||
+          String(m.id || '').toLowerCase().includes(q) ||
+          String(m.title || '').toLowerCase().includes(q) ||
+          String(m.vendor || '').toLowerCase().includes(q) ||
+          String(m.contractNo || '').toLowerCase().includes(q);
+        return labOk && stOk && searchOk;
+      });
+
+      const tbody = document.getElementById('maTbody');
+      if (list.length === 0) {
+        tbody.innerHTML = '<tr><td colspan="6" class="p-8 text-center text-slate-400">No MA contracts or PM schedules found.</td></tr>';
+        return;
+      }
+
+      tbody.innerHTML = list.slice().reverse().map(ma => {
+        const dLeft = getDaysRemaining(ma.endDate);
+        const docsCount = Array.isArray(ma.documents) ? ma.documents.length : 0;
+        const hasSignedContract = Array.isArray(ma.documents) && ma.documents.some(d => String(d.versionType || '').includes('Signed MA Contract'));
+
+        return `
+          <tr class="hover:bg-slate-50/70">
+            <td class="p-3.5 font-mono text-[11px]">
+              <b class="text-emerald-700">${ma.id}</b>
+              ${hasSignedContract ? `<div class="mt-0.5"><span class="px-1.5 py-0.2 rounded bg-emerald-100 text-emerald-800 font-sans text-[9px] font-bold">CONTRACT SIGNED</span></div>` : ''}
+              ${ma.driveFolderLink ? `<div class="mt-1"><a href="${ma.driveFolderLink}" target="_blank" rel="noopener" class="font-sans text-[10px] text-blue-600 hover:underline">Open Drive Folder ↗</a></div>` : ''}
+            </td>
+            <td class="p-3.5">
+              <div class="font-bold text-slate-800">${ma.title}</div>
+              <span class="px-2 py-0.5 rounded bg-purple-100 text-purple-700 text-[10px] font-medium">${ma.lab}</span>
+              ${ma.notes ? `<div class="text-[10px] text-slate-400 mt-0.5">${ma.notes}</div>` : ''}
+            </td>
+            <td class="p-3.5">
+              <div class="font-semibold text-slate-700">${ma.vendor}</div>
+              <div class="text-[11px] text-slate-400">Contract: ${ma.contractNo || '-'} • ${Number(ma.cost || 0).toLocaleString()} THB</div>
+            </td>
+            <td class="p-3.5">
+              <div class="font-bold text-slate-800">${ma.endDate}</div>
+              <div class="text-[10px] text-slate-400">Start: ${ma.startDate || '-'} (Every ${ma.intervalMonths || 6}m)</div>
+            </td>
+            <td class="p-3.5">${getMACountdownBadge(dLeft)}</td>
+            <td class="p-3.5 text-right">
+              <div class="inline-flex items-center justify-end gap-1.5">
+                <button type="button" onclick="openFolderModal('${ma.docId}')" class="px-2.5 py-1.5 rounded-lg border ${docsCount > 0 ? 'border-emerald-300 bg-emerald-50 text-emerald-700 font-semibold' : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50'} text-xs flex items-center gap-1" title="Manage Quotation Rev.1, Rev.2, Signed Contract">
+                  <span>📎 Docs</span>
+                  <span class="px-1.5 py-0.2 rounded-full ${docsCount > 0 ? 'bg-emerald-600 text-white' : 'bg-slate-200 text-slate-600'} text-[10px]">${docsCount}</span>
+                </button>
+                <button type="button" onclick="logMAServiceVisit('${ma.docId}')" class="px-2.5 py-1.5 rounded-lg bg-emerald-600 text-white hover:bg-emerald-700 text-xs font-medium">
+                  + Log Service
+                </button>
+              </div>
+            </td>
+          </tr>
+        `;
+      }).join('');
+    }
+
+    function openMAModal() {
+      populateLabDropdown();
+      document.getElementById('maForm').reset();
+      document.getElementById('maStartDate').value = new Date().toISOString().slice(0, 10);
+      const m = document.getElementById('maModal');
+      m.classList.remove('hidden');
+      m.classList.add('flex');
+      if (window.lucide) lucide.createIcons();
+    }
+
+    document.getElementById('maForm').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const maId = 'MA-' + String((window.IPS.maSchedules || []).length + 1).padStart(3, '0');
+      await db.collection('ma_schedules').add({
+        id: maId,
+        title: document.getElementById('maTitle').value.trim(),
+        lab: document.getElementById('maLab').value,
+        vendor: document.getElementById('maVendor').value.trim(),
+        contractNo: document.getElementById('maContractNo').value.trim(),
+        startDate: document.getElementById('maStartDate').value,
+        endDate: document.getElementById('maEndDate').value,
+        cost: Number(document.getElementById('maCost').value || 0),
+        intervalMonths: Number(document.getElementById('maInterval').value || 6),
+        driveFolderLink: document.getElementById('maDriveFolder').value.trim(),
+        notes: document.getElementById('maNotes').value.trim(),
+        ownerName: window.IPS.user.name,
+        ownerEmail: window.IPS.user.email || '',
+        documents: []
+      });
+      closeModal('maModal');
+      Swal.fire('MA Schedule Added', `${maId} created. Attach Quotation Rev.1, Rev.2, and Signed Contract under "📎 Docs".`, 'success');
+    });
+
+    async function logMAServiceVisit(docId) {
+      const ma = (window.IPS.maSchedules || []).find(m => m.docId === docId);
+      if (!ma) return;
+
+      const nextSuggested = new Date();
+      nextSuggested.setMonth(nextSuggested.getMonth() + Number(ma.intervalMonths || 6));
+      const defaultNextDate = nextSuggested.toISOString().slice(0, 10);
+
+      const { value: formValues } = await Swal.fire({
+        title: `Log PM / MA Service: ${ma.id}`,
+        html: `
+          <div class="text-left text-xs space-y-3">
+            <div>
+              <label class="block font-semibold text-slate-600 mb-1">Service / Calibration Summary *</label>
+              <input id="swalServiceNote" class="w-full px-3 py-2 rounded-lg border border-slate-200" placeholder="e.g., Semi-annual PM completed, all units calibrated" />
+            </div>
+            <div>
+              <label class="block font-semibold text-slate-600 mb-1">Next Due / Contract Renewal Date *</label>
+              <input id="swalNextDate" type="date" value="${defaultNextDate}" class="w-full px-3 py-2 rounded-lg border border-slate-200" />
+            </div>
+          </div>
+        `,
+        focusConfirm: false,
+        showCancelButton: true,
+        confirmButtonText: 'Save Service Log',
+        preConfirm: () => {
+          const note = document.getElementById('swalServiceNote').value.trim();
+          const nextDate = document.getElementById('swalNextDate').value;
+          if (!note || !nextDate) {
+            Swal.showValidationMessage('Please fill in both the service summary and next due date.');
+            return false;
+          }
+          return { note, nextDate };
+        }
+      });
+
+      if (!formValues) return;
+
+      const serviceHistory = Array.isArray(ma.serviceHistory) ? [...ma.serviceHistory] : [];
+      serviceHistory.push({
+        date: new Date().toISOString().slice(0, 10),
+        note: formValues.note,
+        loggedBy: window.IPS.user.name
+      });
+
+      await db.collection('ma_schedules').doc(docId).update({
+        endDate: formValues.nextDate,
+        notes: formValues.note,
+        serviceHistory
+      });
+
+      Swal.fire('Service Logged', `Next due date updated to ${formValues.nextDate}.`, 'success');
+    }
+
+    // =========================================================================
+    // MULTI-VERSION DOCUMENT FOLDER (MA)
+    // =========================================================================
+    function readSmallFile(file) {
+      return new Promise((resolve, reject) => {
+        if (!file) return resolve(null);
+        if (file.size > 460 * 1024) {
+          return reject(new Error('File exceeds 450 KB. Please upload to Google Drive and paste the link instead.'));
+        }
+        const reader = new FileReader();
+        reader.onload = () => resolve({ fileName: file.name, fileData: reader.result });
+        reader.onerror = () => reject(new Error('Could not read file.'));
+        reader.readAsDataURL(file);
+      });
+    }
+
+    function openFolderModal(docId) {
+      activeFolderDocId = docId;
+      const item = (window.IPS.maSchedules || []).find(x => x.docId === docId);
+      if (!item) return;
+
+      const title = item.title || '';
+      const cleanTitle = title.replace(/[^a-zA-Z0-9ก-๙_-]+/g, '_').slice(0, 30);
+      const year = new Date().getFullYear();
+      document.getElementById('folderModalMeta').innerText = `${item.id} | ${title} (${item.lab})`;
+      document.getElementById('recommendedFolderCode').innerText = `${item.id}_${cleanTitle}_${year}`;
+      document.getElementById('folderAddDocForm').reset();
+
+      renderFolderDocs(item);
+
+      const m = document.getElementById('folderDocsModal');
+      m.classList.remove('hidden');
+      m.classList.add('flex');
+      if (window.lucide) lucide.createIcons();
+    }
+
+    function copyRecommendedFolder() {
+      const code = document.getElementById('recommendedFolderCode').innerText;
+      navigator.clipboard.writeText(code);
+      Swal.fire({ toast: true, position: 'top-end', icon: 'success', title: 'Folder name copied!', showConfirmButton: false, timer: 1500 });
+    }
+
+    function renderFolderDocs(item) {
+      const docs = Array.isArray(item.documents) ? item.documents : [];
+      const container = document.getElementById('folderDocsList');
+
+      if (docs.length === 0) {
+        container.innerHTML = `<div class="p-5 rounded-xl border border-dashed border-slate-200 text-center text-xs text-slate-400">No document versions attached yet.</div>`;
+        return;
+      }
+
+      container.innerHTML = docs.map((d, idx) => {
+        const isSigned = String(d.versionType || '').includes('Signed MA Contract');
+        return `
+          <div class="p-3 rounded-xl border ${isSigned ? 'border-emerald-300 bg-emerald-50/60' : 'border-slate-200 bg-slate-50/70'} flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <div class="flex flex-wrap items-center gap-1.5">
+                <span class="px-2 py-0.5 rounded ${isSigned ? 'bg-emerald-600 text-white' : 'bg-indigo-100 text-indigo-800'} text-[10px] font-bold">
+                  ${d.versionType || 'Document'}
+                </span>
+                ${d.customLabel ? `<span class="font-semibold text-slate-800 text-xs">${d.customLabel}</span>` : ''}
+              </div>
+              <div class="text-[11px] text-slate-400 mt-0.5">Added by ${d.uploadedBy || 'Staff'} • ${d.uploadedAt || ''}</div>
+            </div>
+            <div class="flex items-center gap-1.5">
+              ${d.fileData ? `<button type="button" onclick="previewFolderFile(${idx})" class="px-2.5 py-1 rounded-lg bg-emerald-600 text-white text-[11px] font-medium hover:bg-emerald-700">View File</button>` : ''}
+              ${d.link ? `<a href="${d.link}" target="_blank" rel="noopener" class="px-2.5 py-1 rounded-lg bg-blue-600 text-white text-[11px] font-medium hover:bg-blue-700">Open Link ↗</a>` : ''}
+              <button type="button" onclick="deleteFolderDoc(${idx})" class="px-2 py-1 rounded-lg bg-rose-50 text-rose-600 hover:bg-rose-100 text-[11px]">Delete</button>
+            </div>
+          </div>
+        `;
+      }).join('');
+    }
+
+    function previewFolderFile(idx) {
+      const item = (window.IPS.maSchedules || []).find(x => x.docId === activeFolderDocId);
+      if (!item || !Array.isArray(item.documents) || !item.documents[idx]) return;
+      const d = item.documents[idx];
+      const html = String(d.fileData).startsWith('data:application/pdf')
+        ? `<iframe src="${d.fileData}" class="w-full h-96 rounded-xl border"></iframe>`
+        : `<img src="${d.fileData}" class="max-h-96 mx-auto rounded-xl border shadow-sm" />`;
+      Swal.fire({ title: d.versionType, width: 700, html, confirmButtonText: 'Close' });
+    }
+
+    document.getElementById('folderAddDocForm').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const item = (window.IPS.maSchedules || []).find(x => x.docId === activeFolderDocId);
+      if (!item) return;
+
+      const versionType = document.getElementById('docVersionType').value;
+      const customLabel = document.getElementById('docCustomLabel').value.trim();
+      const link = document.getElementById('docExternalLink').value.trim();
+      const file = document.getElementById('docBinaryFile').files[0];
+
+      if (!link && !file) return Swal.fire('Missing File or Link', 'Please attach a file or paste a Drive link.', 'warning');
+
+      try {
+        const parsed = await readSmallFile(file);
+        const docs = Array.isArray(item.documents) ? [...item.documents] : [];
+        docs.push({
+          docItemId: 'VER-' + Date.now(),
+          versionType,
+          customLabel,
+          link: link || '',
+          fileName: parsed ? parsed.fileName : '',
+          fileData: parsed ? parsed.fileData : '',
+          uploadedBy: window.IPS.user.name,
+          uploadedAt: new Date().toISOString().slice(0, 16).replace('T', ' ')
+        });
+
+        await db.collection('ma_schedules').doc(activeFolderDocId).update({ documents: docs });
+        item.documents = docs;
+        document.getElementById('folderAddDocForm').reset();
+        renderFolderDocs(item);
+        renderMATable();
+        Swal.fire('Saved', 'Document version added.', 'success');
+      } catch (err) {
+        Swal.fire('Upload Limit', err.message, 'warning');
+      }
+    });
+
+    async function deleteFolderDoc(idx) {
+      const item = (window.IPS.maSchedules || []).find(x => x.docId === activeFolderDocId);
+      if (!item || !Array.isArray(item.documents)) return;
+      const updated = item.documents.filter((_, i) => i !== idx);
+      await db.collection('ma_schedules').doc(activeFolderDocId).update({ documents: updated });
+      item.documents = updated;
+      renderFolderDocs(item);
+      renderMATable();
+    }
+
+    function exportMACSV() {
+      const allowedLabs = getUserAllowedLabs(window.IPS.user);
+      const today = new Date().toISOString().slice(0, 10);
+      const headers = ['MA ID', 'System / Equipment', 'Lab', 'Vendor', 'Contract No.', 'Start Date', 'Expiry / Next Due', 'Days Remaining', 'Contract Value (THB)', 'Drive Folder'];
+      const rows = (window.IPS.maSchedules || [])
+        .filter(m => allowedLabs.includes(m.lab))
+        .map(m => [
+          m.id, m.title, m.lab, m.vendor, m.contractNo, m.startDate, m.endDate, getDaysRemaining(m.endDate), m.cost || 0, m.driveFolderLink || ''
+        ]);
+      exportDataToCSV(`IPS_MA_Schedules_${today}.csv`, headers, rows);
+    }
+  </script>
+</body>
+</html>
