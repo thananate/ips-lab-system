@@ -274,7 +274,7 @@
   </div>
 
   <!-- ===================================================================== -->
-  <!-- MODAL 2: SUBMIT WRITE-OFF / DISPOSAL REQUEST (WITH 4 EVIDENCE PHOTOS) -->
+  <!-- MODAL 2: SUBMIT WRITE-OFF / DISPOSAL REQUEST (WITH BARCODE SCANNER)   -->
   <!-- ===================================================================== -->
   <div id="writeOffModal" class="fixed inset-0 bg-slate-900/50 backdrop-blur-sm hidden items-center justify-center z-50 p-4">
     <div class="bg-white rounded-2xl w-full max-w-2xl max-h-[92vh] overflow-y-auto p-6 shadow-2xl">
@@ -287,10 +287,29 @@
       </div>
       <form id="writeOffForm" class="mt-4 space-y-3.5">
         <input type="hidden" id="woFromRepairDocId" />
+
+        <!-- BARCODE / QR CODE QUICK SCANNER FOR WRITE-OFF -->
+        <div class="p-3 rounded-xl bg-amber-50/90 border border-amber-200 space-y-2">
+          <label class="block text-xs font-bold text-amber-950 flex items-center gap-1.5">
+            <i data-lucide="scan-barcode" class="w-4 h-4 text-amber-700"></i> Scan Barcode / QR Code (Asset ID, SKU, or Serial No.)
+          </label>
+          <div class="flex flex-wrap gap-2">
+            <input type="text" id="woBarcodeInput" onkeydown="if(event.key==='Enter'){event.preventDefault(); lookupWriteOffBarcode();}" placeholder="Scan with USB scanner or type Asset ID / S/N..." class="flex-1 min-w-[180px] px-3 py-1.5 rounded-lg border border-amber-200 bg-white text-xs font-mono" />
+            <button type="button" onclick="lookupWriteOffBarcode()" class="px-3 py-1.5 rounded-lg bg-amber-600 text-white text-xs font-medium hover:bg-amber-700">Find</button>
+            <button type="button" onclick="toggleWriteOffCameraScanner()" class="px-3 py-1.5 rounded-lg bg-slate-800 text-white text-xs font-medium hover:bg-slate-900 flex items-center gap-1">
+              <i data-lucide="camera" class="w-3.5 h-3.5"></i> Scan Camera
+            </button>
+          </div>
+          <div id="woCameraWrapper" class="hidden pt-2">
+            <div id="woQrReader" class="w-full max-w-xs mx-auto rounded-lg overflow-hidden border border-slate-300 bg-black"></div>
+            <button type="button" onclick="stopWriteOffCameraScanner()" class="mt-1.5 w-full py-1 rounded-lg bg-rose-100 text-rose-700 text-[11px] font-semibold">Stop Camera</button>
+          </div>
+        </div>
+
         <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
           <div>
             <label class="block text-xs font-medium text-slate-600 mb-1">Laboratory / Room *</label>
-            <select id="woLab" onchange="populateEquipmentForWriteOff()" required class="w-full px-3 py-2 rounded-xl border border-slate-200 text-xs bg-white"></select>
+            <select id="woLab" onchange="populateEquipmentForWriteOff(); onWriteOffEqChange();" required class="w-full px-3 py-2 rounded-xl border border-slate-200 text-xs bg-white"></select>
           </div>
           <div>
             <label class="block text-xs font-medium text-slate-600 mb-1">Select Equipment *</label>
@@ -430,6 +449,7 @@
     let repairFilter = 'All';
     let activeFolderDocId = null;
     let repQrScannerInstance = null;
+    let woQrScannerInstance = null;
 
     initIPSPage({
       activePage: 'repair',
@@ -488,6 +508,7 @@
 
     function closeModal(id) {
       if (id === 'repairModal') stopRepairCameraScanner();
+      if (id === 'writeOffModal') stopWriteOffCameraScanner();
       const m = document.getElementById(id);
       if (m) {
         m.classList.add('hidden');
@@ -496,7 +517,7 @@
     }
 
     // =========================================================================
-    // BARCODE / QR CODE SCANNER FOR REPAIR MODAL
+    // BARCODE / QR CODE SCANNER FOR REPAIR & WRITE-OFF MODALS
     // =========================================================================
     function normalizeEquipmentSerialItems(eq) {
       if (!eq) return [];
@@ -570,14 +591,15 @@
       };
     }
 
-    function lookupRepairBarcode(scannedCode = null) {
-      const inputEl = document.getElementById('repBarcodeInput');
-      const raw = (scannedCode !== null ? scannedCode : inputEl.value).trim();
-      if (!raw) return;
+    function findAssetByBarcode(rawInput, includeConsumables = false) {
+      const raw = String(rawInput || '').trim();
+      if (!raw) return { found: null, matchedSerial: null };
 
       const allowedLabs = getUserAllowedLabs(window.IPS.user);
       const validEqs = (window.IPS.equipments || []).filter(e =>
-        allowedLabs.includes(e.lab) && e.status !== 'Disposed' && !isConsumableOrChemical(e)
+        allowedLabs.includes(e.lab) &&
+        e.status !== 'Disposed' &&
+        (includeConsumables || !isConsumableOrChemical(e))
       );
 
       let found = null;
@@ -619,6 +641,16 @@
         });
       }
 
+      return { found, matchedSerial };
+    }
+
+    function lookupRepairBarcode(scannedCode = null) {
+      const inputEl = document.getElementById('repBarcodeInput');
+      const raw = (scannedCode !== null ? scannedCode : inputEl.value).trim();
+      if (!raw) return;
+
+      const { found, matchedSerial } = findAssetByBarcode(raw, false);
+
       if (!found) {
         Swal.fire({ toast: true, position: 'top-end', icon: 'warning', title: `Code "${raw}" not found in returnable assets`, showConfirmButton: false, timer: 2400 });
         return;
@@ -637,9 +669,7 @@
           document.getElementById('repSource').value = 'available';
         }
         renderRepairSerialCheckboxes();
-      }
 
-      if (matchedSerial) {
         const cb = Array.from(document.querySelectorAll('input[name="repSerialPick"]')).find(
           c => c.value.toLowerCase() === String(matchedSerial).toLowerCase()
         );
@@ -647,6 +677,42 @@
           cb.checked = true;
           syncQtyWithSerials('repSerialPick', 'repQty');
         }
+      }
+
+      inputEl.value = '';
+      Swal.fire({
+        toast: true,
+        position: 'top-end',
+        icon: 'success',
+        title: `Selected: ${found.name}${matchedSerial ? ' • S/N: ' + matchedSerial : ''} (${found.lab})`,
+        showConfirmButton: false,
+        timer: 2200
+      });
+    }
+
+    function lookupWriteOffBarcode(scannedCode = null) {
+      const inputEl = document.getElementById('woBarcodeInput');
+      const raw = (scannedCode !== null ? scannedCode : inputEl.value).trim();
+      if (!raw) return;
+
+      const { found, matchedSerial } = findAssetByBarcode(raw, true);
+
+      if (!found) {
+        Swal.fire({ toast: true, position: 'top-end', icon: 'warning', title: `Code "${raw}" not found in active inventory`, showConfirmButton: false, timer: 2400 });
+        return;
+      }
+
+      document.getElementById('woLab').value = found.lab;
+      populateEquipmentForWriteOff();
+      document.getElementById('woEqSelect').value = found.id;
+
+      // Keep already-checked serials if scanning multiple items of the same equipment
+      const prevChecked = Array.from(document.querySelectorAll('input[name="woSerialPick"]:checked')).map(c => c.value);
+      const nextSerials = matchedSerial ? Array.from(new Set([...prevChecked, matchedSerial])) : prevChecked;
+
+      onWriteOffEqChange(nextSerials);
+      if (nextSerials.length > 0) {
+        syncQtyWithSerials('woSerialPick', 'woQty');
       }
 
       inputEl.value = '';
@@ -693,6 +759,42 @@
           repQrScannerInstance.clear();
           repQrScannerInstance = null;
         }).catch(() => { repQrScannerInstance = null; });
+      }
+    }
+
+    function toggleWriteOffCameraScanner() {
+      const wrapper = document.getElementById('woCameraWrapper');
+      if (!wrapper.classList.contains('hidden')) {
+        stopWriteOffCameraScanner();
+        return;
+      }
+      if (typeof Html5Qrcode === 'undefined') {
+        return Swal.fire('Camera Library Not Loaded', 'Please check your internet connection or use a USB barcode scanner.', 'warning');
+      }
+      wrapper.classList.remove('hidden');
+      woQrScannerInstance = new Html5Qrcode('woQrReader');
+      woQrScannerInstance.start(
+        { facingMode: 'environment' },
+        { fps: 10, qrbox: { width: 220, height: 140 } },
+        (decodedText) => {
+          stopWriteOffCameraScanner();
+          lookupWriteOffBarcode(decodedText);
+        },
+        () => {}
+      ).catch(() => {
+        wrapper.classList.add('hidden');
+        Swal.fire('Camera Access Error', 'Unable to open camera. Please allow camera permission or use USB scanner.', 'error');
+      });
+    }
+
+    function stopWriteOffCameraScanner() {
+      const wrapper = document.getElementById('woCameraWrapper');
+      if (wrapper) wrapper.classList.add('hidden');
+      if (woQrScannerInstance) {
+        woQrScannerInstance.stop().then(() => {
+          woQrScannerInstance.clear();
+          woQrScannerInstance = null;
+        }).catch(() => { woQrScannerInstance = null; });
       }
     }
 
@@ -1208,6 +1310,7 @@ Repair ticket ${rep.id} for "${rep.equipmentName}" (${rep.lab}) is now Completed
       m.classList.remove('hidden');
       m.classList.add('flex');
       if (window.lucide) lucide.createIcons();
+      setTimeout(() => document.getElementById('woBarcodeInput').focus(), 100);
     }
 
     function populateEquipmentForWriteOff() {
@@ -1216,6 +1319,10 @@ Repair ticket ${rep.id} for "${rep.equipmentName}" (${rep.lab}) is now Completed
         e.lab === selectedLab && e.status !== 'Disposed'
       );
       const sel = document.getElementById('woEqSelect');
+      if (eqList.length === 0) {
+        sel.innerHTML = '<option value="">No active equipment in this room</option>';
+        return;
+      }
       sel.innerHTML = eqList.map(e => `
         <option value="${e.id}">[${e.equipmentId || 'NO-ID'}] ${e.name} (Total: ${e.total || 0}, Dmg: ${e.damaged || 0}, InRepair: ${e.inRepair || 0})</option>
       `).join('');
