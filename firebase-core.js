@@ -1,5 +1,5 @@
 // =========================================================================
-// IPS ASSET SYSTEM - SHARED FIREBASE CORE & GRANULAR MENU GUARD (V3.2)
+// IPS ASSET SYSTEM - SHARED FIREBASE CORE & GRANULAR MENU GUARD (V3.3)
 // =========================================================================
 const firebaseConfig = {
   apiKey: "AIzaSyCRotp0yrhYGc8zctl1Yo7Fknxz0AJnEZU",
@@ -29,7 +29,18 @@ const IPS_MENU_ITEMS = [
   { id: 'approve', href: 'approve.html', label: 'Asset Admin Section', icon: 'check-square' },
   { id: 'stock', href: 'stock.html', label: 'Inventory & Stock', icon: 'boxes' },
   { id: 'purchase', href: 'purchase.html', label: 'Procurement (Purchase)', icon: 'shopping-cart' },
-  { id: 'repair', href: 'repair.html', label: 'Repair & MA', icon: 'wrench' },
+  {
+    id: 'repair',
+    href: 'repair.html',
+    label: 'Repair & Damaged',
+    icon: 'wrench',
+    children: [
+      { id: 'repair-queue', tab: 'repair', href: 'repair.html?tab=repair', label: '1. ของเสีย รอซ่อม' },
+      { id: 'pending-writeoff', tab: 'pending-writeoff', href: 'repair.html?tab=pending-writeoff', label: '2. รอจำหน่าย (รออนุมัติ)' },
+      { id: 'disposed', tab: 'disposed', href: 'repair.html?tab=disposed', label: '3. จำหน่ายแล้ว (Archive)' }
+    ]
+  },
+  { id: 'ma', href: 'ma.html', label: 'MA & PM Schedule', icon: 'shield-check' },
   { id: 'report', href: 'report.html', label: 'Analytics & Reports', icon: 'bar-chart-3' },
   { id: 'admin', href: 'admin.html', label: 'User & Rooms Management', icon: 'users' }
 ];
@@ -39,9 +50,9 @@ const DEFAULT_ROLE_MENUS = {
   'Teacher': ['index', 'request', 'stock'],
   'Office Staff': ['index', 'request', 'stock'],
   'Staff': ['index', 'request', 'stock', 'repair'],
-  'Lab Staff': ['stock', 'purchase', 'approve', 'repair', 'index'],
-  'Admin': ['index', 'request', 'approve', 'stock', 'purchase', 'repair', 'report'],
-  'Super Admin': ['index', 'request', 'approve', 'stock', 'purchase', 'repair', 'report', 'admin']
+  'Lab Staff': ['stock', 'purchase', 'approve', 'repair', 'ma', 'index'],
+  'Admin': ['index', 'request', 'approve', 'stock', 'purchase', 'repair', 'ma', 'report'],
+  'Super Admin': ['index', 'request', 'approve', 'stock', 'purchase', 'repair', 'ma', 'report', 'admin']
 };
 
 window.IPS = {
@@ -64,7 +75,12 @@ function getUserAllowedMenus(user) {
     return IPS_MENU_ITEMS.map(m => m.id);
   }
   if (Array.isArray(user.allowedMenus)) {
-    return user.allowedMenus;
+    const menus = [...user.allowedMenus];
+    // Backward compatibility: if user already had 'repair' before 'ma' was split out, grant 'ma' by default
+    if (menus.includes('repair') && !menus.includes('ma') && ['Lab Staff', 'Admin'].includes(user.role)) {
+      menus.push('ma');
+    }
+    return menus;
   }
   return DEFAULT_ROLE_MENUS[user.role] || ['index', 'request', 'stock'];
 }
@@ -267,6 +283,32 @@ async function addStockMovement(equipmentId, equipmentName, lab, action, qty, no
   link.href = 'IPS.png';
 })();
 
+// Toggle Tree Branch Menu in Sidebar
+function toggleSidebarTree(treeId) {
+  const el = document.getElementById(treeId);
+  const arrow = document.getElementById(`${treeId}_arrow`);
+  if (el) el.classList.toggle('hidden');
+  if (arrow) arrow.classList.toggle('-rotate-90');
+}
+
+// Compute live notification badges for sidebar tree items
+function getSidebarCounts() {
+  const allowedLabs = getUserAllowedLabs(window.IPS.user);
+  const repairs = (window.IPS.repairs || []).filter(r => !r.lab || allowedLabs.includes(r.lab));
+  const equipments = (window.IPS.equipments || []).filter(e => allowedLabs.includes(e.lab));
+  const maList = (window.IPS.maSchedules || []).filter(m => !m.lab || allowedLabs.includes(m.lab));
+
+  const activeRepairCount = repairs.filter(r => !['Completed', 'Cancelled', 'Sent to Write-off', 'Disposed'].includes(r.status)).length;
+  const pendingWriteOffCount = equipments.filter(e => e.status === 'Pending Write-off').length +
+    repairs.filter(r => r.status === 'Pending Write-off').length;
+  const dueMaCount = maList.filter(m => {
+    const days = getDaysRemaining(m.nextDueDate || m.expiryDate);
+    return days !== null && days <= 90;
+  }).length;
+
+  return { activeRepairCount, pendingWriteOffCount, dueMaCount };
+}
+
 // Shared Sidebar & Header Layout
 function renderSharedLayout(activePage, pageTitle, pageSubtitle) {
   const user = window.IPS.user;
@@ -277,23 +319,75 @@ function renderSharedLayout(activePage, pageTitle, pageSubtitle) {
   const allowedLabs = getUserAllowedLabs(user);
   const restrictedCount = allowedLabs.filter(r => isRoomRestricted(r)).length;
   const allowedMenuIds = getUserAllowedMenus(user);
+  const counts = getSidebarCounts();
+
+  const urlParams = new URLSearchParams(window.location.search);
+  const activeTabParam = urlParams.get('tab') || 'repair';
 
   let orderedMenuDefs = [...IPS_MENU_ITEMS];
 
   // Keep Lab Staff preferred ordering when using default Lab Staff menu set
   if (role === 'Lab Staff' && !Array.isArray(user.allowedMenus)) {
-    const labOrder = ['stock', 'purchase', 'approve', 'repair', 'index'];
+    const labOrder = ['stock', 'purchase', 'approve', 'repair', 'ma', 'index'];
     orderedMenuDefs = labOrder.map(id => IPS_MENU_ITEMS.find(m => m.id === id)).filter(Boolean);
   }
 
   const navLinks = orderedMenuDefs
     .filter(m => allowedMenuIds.includes(m.id))
     .map(m => {
-      const isActive = m.id === activePage;
+      const isParentActive = m.id === activePage;
+
+      // Render Tree Menu if item has children (Repair & Damaged)
+      if (Array.isArray(m.children) && m.children.length > 0) {
+        const treeId = `tree_${m.id}`;
+        const totalBadge = counts.activeRepairCount + counts.pendingWriteOffCount;
+
+        const childrenHtml = m.children.map(ch => {
+          const isChildActive = isParentActive && activeTabParam === ch.tab;
+          let badgeHtml = '';
+          if (ch.id === 'repair-queue' && counts.activeRepairCount > 0) {
+            badgeHtml = `<span class="px-1.5 py-0.2 rounded-full text-[10px] font-bold ${isChildActive ? 'bg-white/25 text-white' : 'bg-blue-100 text-blue-700'}">${counts.activeRepairCount}</span>`;
+          } else if (ch.id === 'pending-writeoff' && counts.pendingWriteOffCount > 0) {
+            badgeHtml = `<span class="px-1.5 py-0.2 rounded-full text-[10px] font-bold ${isChildActive ? 'bg-white/25 text-white' : 'bg-amber-100 text-amber-800'}">${counts.pendingWriteOffCount}</span>`;
+          }
+
+          return `
+            <a href="${ch.href}" class="flex items-center justify-between gap-2 px-3 py-2 rounded-lg text-[11px] font-medium transition ${isChildActive ? 'bg-gradient-to-r from-blue-600 to-purple-600 text-white shadow-sm' : 'text-slate-600 hover:bg-indigo-50 hover:text-indigo-700'}">
+              <span class="truncate">${ch.label}</span>
+              ${badgeHtml}
+            </a>
+          `;
+        }).join('');
+
+        return `
+          <div class="space-y-1">
+            <button type="button" onclick="toggleSidebarTree('${treeId}')" class="w-full flex items-center justify-between px-3.5 py-2.5 rounded-xl text-xs font-semibold transition ${isParentActive ? 'bg-indigo-50 text-indigo-700' : 'text-slate-600 hover:bg-indigo-50 hover:text-indigo-700'}">
+              <span class="flex items-center gap-3">
+                <i data-lucide="${m.icon}" class="w-4 h-4"></i>
+                <span>${m.label}</span>
+              </span>
+              <span class="flex items-center gap-1.5">
+                ${totalBadge > 0 ? `<span class="px-1.5 py-0.2 rounded-full bg-amber-100 text-amber-800 text-[10px] font-bold">${totalBadge}</span>` : ''}
+                <i id="${treeId}_arrow" data-lucide="chevron-down" class="w-3.5 h-3.5 transition-transform duration-200"></i>
+              </span>
+            </button>
+            <div id="${treeId}" class="ml-4 pl-2.5 border-l-2 border-indigo-200/80 space-y-1">
+              ${childrenHtml}
+            </div>
+          </div>
+        `;
+      }
+
+      // Standard single menu item (including separated MA & PM Schedule)
+      const maBadge = (m.id === 'ma' && counts.dueMaCount > 0)
+        ? `<span class="ml-auto px-1.5 py-0.2 rounded-full text-[10px] font-bold ${isParentActive ? 'bg-white/25 text-white' : 'bg-rose-100 text-rose-700'}">${counts.dueMaCount}</span>`
+        : '';
+
       return `
-        <a href="${m.href}" class="flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-xs font-medium transition ${isActive ? 'bg-gradient-to-r from-blue-600 to-purple-600 text-white shadow-sm' : 'text-slate-600 hover:bg-indigo-50 hover:text-indigo-700'}">
+        <a href="${m.href}" class="flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-xs font-medium transition ${isParentActive ? 'bg-gradient-to-r from-blue-600 to-purple-600 text-white shadow-sm' : 'text-slate-600 hover:bg-indigo-50 hover:text-indigo-700'}">
           <i data-lucide="${m.icon}" class="w-4 h-4"></i>
           <span>${m.label}</span>
+          ${maBadge}
         </a>
       `;
     }).join('');
